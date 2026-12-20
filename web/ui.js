@@ -1,6 +1,35 @@
 "use strict";
 window.SecureUI = (() => {
   let confirmOpen = false;
+  let dialogSequence = 0;
+  function openDialog(title, body, { dismissible = true, className = '' } = {}) {
+    const dialog = document.createElement('dialog');
+    const id = 'workspace-dialog-' + ++dialogSequence;
+    dialog.className = 'workspace-dialog ' + className;
+    dialog.setAttribute('aria-labelledby', id);
+    const header = document.createElement('header');
+    const heading = document.createElement('h2');
+    heading.id = id;
+    heading.textContent = title;
+    header.append(heading);
+    if (dismissible) {
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '×';
+      close.setAttribute('aria-label', 'Închide dialogul');
+      close.addEventListener('click', () => { if (!dialog.querySelector('[aria-busy="true"]')) dialog.close(); });
+      header.append(close);
+    }
+    dialog.addEventListener('cancel', event => {
+      if (!dismissible || dialog.querySelector('[aria-busy="true"]')) event.preventDefault();
+    });
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.append(header, body);
+    document.body.append(dialog);
+    decorate(dialog);
+    dialog.showModal();
+    return dialog;
+  }
   function notify(message, error = false) {
     const area = document.getElementById('notifications');
     const item = document.createElement('div'); item.className = 'toast' + (error ? ' error' : ''); item.setAttribute('role', error ? 'alert' : 'status');
@@ -38,5 +67,5 @@ window.SecureUI = (() => {
       if (input.type === 'password' && !input.autocomplete) input.autocomplete = 'new-password';
     });
   }
-  return { notify, confirmAction, decorate };
+  return { notify, confirmAction, decorate, openDialog };
 })();

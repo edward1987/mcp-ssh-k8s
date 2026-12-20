@@ -101,6 +101,7 @@ test('an existing empty personal vault can import old data without changing its 
   old.d.hosts.push({ id: 'old-host', name: 'My old host', hostname: '10.20.30.40', port: 22, user: 'deploy', mode: 'approval', auth: 'password', password: 'old-ssh-secret', allowlist: [] }); old.save(); old.lock();
   await login(context, 'importer'); await page.goto(base);
   await expect(page.getByRole('heading', { name: 'Vaultul vechi este disponibil' })).toBeVisible();
+  await page.getByRole('button', { name: 'Importă vaultul vechi', exact: true }).click();
   await page.getByLabel('Parola master a vaultului vechi', { exact: true }).fill('old master password');
   await page.getByLabel('Parola master a vaultului personal existent', { exact: true }).fill('personal master password');
   await page.getByLabel('Confirm că vaultul vechi îmi aparține și îl import în acest cont.').check();

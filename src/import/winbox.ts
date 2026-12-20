@@ -44,7 +44,7 @@ function readWbx(data: Buffer, width: 1 | 2, adjustment: -1 | 0) {
 
 function readCdb(data: Buffer) {
   const records: Fields[] = [];
-  const names = new Map([[0, "name"], [1, "host"], [2, "login"], [4, "note"], [8, "group"]]);
+  const names = new Map([[0, "name"], [1, "host"], [2, "login"], [3, "password"], [4, "note"], [8, "group"]]);
   for (let offset = 4; offset < data.length;) {
     if (offset + 4 > data.length) throw invalidFile();
     const start = offset + 4;
@@ -62,7 +62,15 @@ function readCdb(data: Buffer) {
       at = value + data[at + 4];
       if (at > end) throw invalidFile();
       const label = names.get(field === 0xfe0009 ? 0 : field);
-      if (label && !fields.has(label)) fields.set(label, decode(data.subarray(value, at)));
+      if (!label || fields.has(label)) continue;
+      const bytes = data.subarray(value, at);
+      if (label === "password") {
+        // Only the ordinary text field is supported. Never interpret binary credential data.
+        try {
+          const password = utf8.decode(bytes);
+          if (password && !/[\p{Cc}\p{Cf}]/u.test(password)) fields.set(label, password);
+        } catch { /* The vault can still import the connection metadata. */ }
+      } else fields.set(label, decode(bytes));
     }
     if (fields.has("host")) records.push(fields);
   }
@@ -81,7 +89,7 @@ function toRouter(fields: Fields): ImportedRouter | undefined {
   if (user.length > 255 || /[:\x00-\x1f\x7f]/.test(user)) return;
   const note = (fields.get("note") || fields.get("comment"))?.trim().slice(0, 4096) || undefined;
   const group = fields.get("group")?.trim().slice(0, 255) || undefined;
-  return { hostname, user, name: (fields.get("name")?.trim() || note || hostname).slice(0, 255), group, note, winboxPort };
+  return { hostname, user, name: (fields.get("name")?.trim() || note || hostname).slice(0, 255), group, note, winboxPort, password: fields.get("password") };
 }
 
 export function parseWinbox(data: Buffer) {

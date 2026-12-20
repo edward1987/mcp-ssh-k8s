@@ -129,9 +129,19 @@ test('locking clears infrastructure from the DOM and requires the master passwor
   await unlock(page); await page.locator('nav [data-t=hosts]').click();
   await expect(page.locator('#host-card-h0')).toBeVisible();
   await page.getByRole('button', { name: 'Blochează vaultul', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Vaultul este blocat' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Deblochează vaultul' })).toBeVisible();
   await expect(page.locator('#host-card-h0')).toHaveCount(0);
   await expect(page.locator('#pw')).toHaveValue('');
+});
+test('opens quick navigation in a native dialog and changes section using the keyboard', async ({ page }) => {
+  await unlock(page);
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Mergi la o pagină' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Nume pagină').fill('mikrotik');
+  await dialog.getByLabel('Nume pagină').press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#page-title')).toHaveText('MikroTik');
 });
 test('operator approval requires review and cancellation sends no decision', async ({ page }) => {
   await unlock(page);

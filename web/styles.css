@@ -232,12 +232,194 @@
 }
 
 /* Personal vault management and command history. */
-.vault-manager { max-width: 1100px; width: 100%; box-sizing: border-box; }
-.vault-manager details { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--border, #334155); }
-.vault-manager summary { cursor: pointer; font-weight: 600; }
-.vault-manager form { display: grid; gap: .7rem; margin-top: .8rem; }
-.vault-manager label { display: grid; gap: .4rem; }
-.vault-manager button { justify-self: start; }
+.access-shell {
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse at 18% 0%, color-mix(in srgb, var(--acc) 10%, transparent), transparent 49%),
+    var(--bg);
+}
+.access-header {
+  width: min(1120px, calc(100% - 48px));
+  margin: 0 auto;
+  min-height: 80px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.access-header .brand { white-space: nowrap; }
+.access-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 16px; }
+.access-nav a { color: var(--fg); text-decoration: none; font-weight: 550; font-size: 13px; }
+.access-nav a:hover { color: var(--acc); text-decoration: underline; }
+.access-user { color: var(--mut); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.access-content {
+  width: min(1056px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: clamp(24px, 9.5vh, 105px) 0 42px;
+}
+.access-grid { display: grid; grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr); align-items: start; gap: 18px; }
+.access-single { width: min(510px, calc(100% - 48px)); }
+.access-panel, .workspace-section {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--surface);
+  padding: clamp(20px, 3.2vw, 35px);
+}
+.access-unlock { border-top-color: color-mix(in srgb, var(--acc) 42%, var(--line)); }
+.access-panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 22px; }
+.vault-symbol {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--acc) 25%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--acc) 8%, var(--surface));
+  color: var(--acc);
+  font: 20px Consolas, monospace;
+}
+.access-state, .vault-count {
+  border: 1px solid var(--line);
+  padding: 3px 9px;
+  border-radius: 20px;
+  color: var(--mut);
+  font-size: 12px;
+  font-weight: 650;
+}
+.access-panel h1 { font-size: clamp(25px, 3vw, 34px); font-weight: 670; }
+.access-vault-name { color: var(--mut); margin: 6px 0 20px; overflow-wrap: anywhere; }
+.access-panel #login { max-width: none; padding: 0; margin: 0; }
+.access-panel #login label { margin-top: 0; }
+.password-control { display: flex; align-items: stretch; gap: 6px; }
+.password-control input { min-width: 0; }
+.password-control button { flex: 0 0 76px; }
+.access-panel #unlock-hint { font-size: 12px; margin-bottom: 8px; }
+.access-panel #login .unlock-submit { margin-top: 8px; min-height: 44px; }
+.text-action { background: transparent; padding: 4px 0; color: var(--acc); border: 0; min-height: 32px; text-align: left; }
+.text-action:hover { background: none; color: var(--fg); text-decoration: underline; }
+.access-panel > .text-action { margin-top: 13px; }
+.access-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+.migration-callout { border-top: 1px solid var(--line); margin: 12px 0 0; padding: 12px 0 0; }
+.migration-callout h2 { font-size: 14px; margin: 0; }
+.content > .migration-callout { padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 18px; }
+.form-feedback {
+  border-left: 3px solid var(--bad);
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bad) 8%, var(--surface));
+  color: var(--bad);
+}
+.vault-form .form-field { overflow-wrap: anywhere; }
+.vault-form .form-field input { display: block; margin-top: 5px; }
+.vault-panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.vault-panel-heading h2 { font-size: 22px; margin: 0; }
+.vault-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.vault-list-item {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--bg);
+}
+.vault-list-item[data-selected] { border-color: color-mix(in srgb, var(--acc) 32%, var(--line)); }
+.vault-description { min-width: 0; overflow-wrap: anywhere; }
+.vault-description span { display: block; color: var(--mut); font-size: 12px; }
+.vault-actions { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 16px; }
+.workspace-dialog { max-width: 560px; padding: 0; }
+.workspace-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding: 18px 22px; }
+.workspace-dialog > header h2 { font-size: 22px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.workspace-dialog > header button { font-size: 20px; min-height: 36px; padding: 0 10px; flex: none; }
+.workspace-dialog-body { padding: 18px 22px 22px; }
+.workspace-dialog-body > p:first-child { margin-top: 0; }
+.workspace-dialog .dialog-actions { flex-wrap: wrap; }
+.recovery-key { user-select: all; color: var(--acc); }
+.workspace-shell .sidebar { gap: 19px; padding: 23px 15px 18px; }
+.workspace-brand { padding: 0 8px 17px; border-bottom: 1px solid var(--line); }
+.workspace-nav-group { display: grid; gap: 2px; margin-bottom: 10px; }
+.workspace-nav-group .nav-label { margin: 2px 9px 5px; }
+.workspace-nav-group button { width: 100%; }
+.workspace-nav-count:empty { display: none; }
+.workspace-nav-count { margin-left: auto; }
+.workspace-shell .sidebar-bottom { padding-top: 10px; border-top: 1px solid var(--line); gap: 5px; }
+.workspace-shell .sidebar-bottom > a { display: block; padding: 5px 8px; color: var(--mut); text-decoration: none; }
+.workspace-shell .sidebar-bottom > a:hover { color: var(--fg); text-decoration: underline; }
+.workspace-shell .sidebar-bottom #lock { margin-top: 6px; }
+.workspace-shell .topbar { position: sticky; top: 0; z-index: 20; min-height: 67px; padding-block: 12px; }
+.workspace-location { display: flex; gap: 10px; align-items: center; }
+.workspace-shell #page-title { font-size: clamp(25px, 3vw, 38px); }
+.workspace-shell .page-intro { margin-bottom: 19px; }
+.workspace-shell .top-actions { min-width: 0; }
+.workspace-shell #page-search kbd { color: var(--mut); font-size: 10px; border: 1px solid var(--line); padding: 2px 4px; border-radius: 5px; white-space: nowrap; }
+.workspace-shell .vault-switch { max-width: 200px; display: flex; gap: 7px; color: var(--acc); overflow: hidden; }
+.workspace-shell .vault-switch::before { content: ''; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.navigation-results { padding: 0; margin: 12px 0 0; list-style: none; display: grid; gap: 5px; }
+.navigation-results button { width: 100%; justify-content: flex-start; padding-inline: 11px; }
+.navigation-results button span:last-child { margin-left: auto; color: var(--mut); }
+.workspace-nav-dialog .sidebar {
+  position: static; transform: none; width: auto; height: auto; padding: 15px;
+  box-shadow: none; border: 0; min-height: 0; overflow: visible;
+}
+.workspace-nav-dialog .workspace-brand { display: none; }
+.workspace-nav-dialog .sidebar-bottom > a { text-decoration: none; color: var(--mut); padding: 4px 6px; }
+.workspace-metrics { gap: 12px; margin-bottom: 16px; }
+.workspace-metric {
+  min-width: 0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 5px;
+  border-color: var(--line);
+  background: var(--surface);
+}
+.workspace-metric:hover { border-color: var(--acc); }
+.workspace-metric-symbol { color: var(--acc); font: 18px Consolas, monospace; margin-bottom: 5px; }
+.workspace-metric .metric-value { margin: 0; }
+.workspace-metric .metric-note { font-weight: 400; }
+.workspace-overview { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 15px; }
+.workspace-overview .workspace-section { padding: 19px; }
+.workspace-section-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 7px; padding-bottom: 11px; border-bottom: 1px solid var(--line); }
+.workspace-section-header h2 { font-size: 18px; margin: 0; }
+.workspace-activity { margin: 0; padding: 0; list-style: none; }
+.workspace-activity li { display: flex; justify-content: space-between; gap: 8px; padding: 11px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.workspace-activity li:last-child { border-bottom: 0; }
+.workspace-activity li span, .workspace-activity time { display: block; color: var(--mut); font-size: 12px; }
+.workspace-activity-meta { text-align: right; }
+.workspace-activity .workspace-outcome { color: var(--warn); }
+.workspace-outcome[data-success="true"] { color: var(--ok); }
+.workspace-empty { padding: 22px 0 10px; }
+.workspace-empty p { color: var(--mut); }
+.workspace-shortcuts { display: grid; margin-top: 7px; }
+.workspace-shortcuts button {
+  display: grid; justify-content: stretch; justify-items: start; position: relative; gap: 0; text-align: left; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; padding: 10px 24px 10px 4px; background: transparent;
+}
+.workspace-shortcuts button:hover { background: var(--hover); }
+.workspace-shortcuts button:last-child { border-bottom: 0; }
+.workspace-shortcuts button::after { content: '→'; position: absolute; right: 7px; color: var(--acc); top: 14px; }
+.workspace-shortcuts span { color: var(--mut); font-weight: 400; }
+@media (max-width: 900px) { .workspace-overview { grid-template-columns: 1fr; } }
+@media (max-width: 720px) {
+  .access-header, .access-content { width: calc(100% - 28px); }
+  .access-header { min-height: 66px; padding-block: 10px; align-items: flex-start; }
+  .access-grid { grid-template-columns: 1fr; gap: 12px; padding-top: 19px; }
+  .access-nav { gap: 5px 10px; }
+  .access-nav a { font-size: 12px; }
+  .access-user { display: none; }
+  .workspace-shell #page-search { padding-inline: 8px; }
+  .workspace-shell #page-search kbd { display: none; }
+  .workspace-shell .vault-switch { display: none; }
+  .workspace-shell .breadcrumb { font-size: 12px; }
+  .workspace-shell .top-actions { flex: none; }
+}
 .audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .audit-filters label { display: grid; gap: .4rem; }
 .table-scroll { overflow-x: auto; }

@@ -39,17 +39,53 @@ test('creates, switches, exports and imports a complete vault through the interf
   await page.getByLabel('Confirmă parola master').fill(password);
   const downloading = page.waitForEvent('download'); await page.getByRole('button', { name: 'Descarcă backup criptat' }).click(); const download = await downloading;
   const path = (await download.path())!; expect(readFileSync(path, 'utf8')).not.toContain('PRIVATE-SSH-SECRET');
+  await page.getByRole('button', { name: 'Creează un vault', exact: true }).click();
   await page.getByLabel('Nume vault nou').fill('Development'); await page.getByLabel('Parolă pentru vaultul nou').fill('development master password');
   await page.getByRole('button', { name: 'Creează vault', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Salvează cheia de recuperare' })).toBeVisible();
   await page.getByRole('button', { name: 'Am salvat cheia' }).click(); await expect(page.getByRole('heading', { name: 'Vaulturile mele' })).toBeVisible();
   expect(registry.get('alice', originalId).unlocked).toBe(false);
-  await page.getByLabel('Vault personal', { exact: true }).selectOption(originalId); await page.getByLabel('Parola vaultului ales').fill(password); await page.getByRole('button', { name: 'Deschide vaultul ales' }).click();
+  await page.getByRole('button', { name: 'Deschide Vault personal', exact: true }).click();
+  const opening = page.getByRole('dialog', { name: 'Deschide vaultul', exact: true });
+  await opening.getByLabel('Parolă master').fill(password);
+  await opening.getByRole('button', { name: 'Deschide vaultul', exact: true }).click();
   await expect(page.locator('#connection-state')).toHaveText('Vault personal');
+  await page.getByRole('button', { name: 'Importă backup', exact: true }).click();
   await page.getByLabel('Nume pentru vaultul importat').fill('Production copy'); await page.getByLabel('Fișier backup criptat').setInputFiles(path); await page.getByLabel('Parola master din backup').fill(password);
   await page.getByRole('button', { name: 'Importă vault', exact: true }).click(); await expect(page.locator('#connection-state')).toHaveText('Production copy');
   expect(registry.get('alice').d.hosts[0].password).toBe('PRIVATE-SSH-SECRET'); expect(registry.list('alice').filter(v => v.unlocked)).toHaveLength(1);
   await expect(page.locator('.operation-progress')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/vaults-desktop.png', fullPage: true });
+});
+
+test('keeps vault entry together on wide and narrow screens, with keyboard-accessible native dialogs', async ({ page, context }) => {
+  const token = randomToken();
+  store.put('session', sha256(token), { id: sha256(token), userId: 'alice', csrf: randomToken(), expires: Date.now() + 60_000, idle: Date.now() + 60_000 });
+  await context.addCookies([{ name: 'identity', value: token, url: base }]);
+  await page.setViewportSize({ width: 2086, height: 1250 });
+  await page.goto(base);
+  await expect(page.getByRole('heading', { name: 'Vaulturile mele' })).toBeVisible();
+  const unlock = await page.locator('.access-unlock').boundingBox();
+  const inventory = await page.locator('.vault-inventory').boundingBox();
+  expect(Math.abs(unlock!.y - inventory!.y)).toBeLessThan(3);
+  expect(inventory!.x - (unlock!.x + unlock!.width)).toBeLessThan(28);
+  await expect(page.locator('#pw')).not.toBeFocused();
+  await page.screenshot({ path: test.info().outputPath('vault-access-wide.png'), fullPage: true });
+  const importAction = page.getByRole('button', { name: 'Importă backup' });
+  await importAction.click();
+  const modal = page.getByRole('dialog', { name: 'Importă un backup criptat' });
+  await expect(modal).toBeVisible();
+  await modal.getByLabel('Parola master din backup').fill('temporary-private-draft');
+  await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await importAction.click();
+  await expect(modal.getByLabel('Parola master din backup')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileUnlock = await page.locator('.access-unlock').boundingBox();
+  const mobileVaults = await page.locator('.vault-inventory').boundingBox();
+  expect(mobileVaults!.y).toBeGreaterThan(mobileUnlock!.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: test.info().outputPath('vault-access-mobile.png'), fullPage: true });
 });
 
 test('filters command history, paginates it, and keeps another user’s records private', async ({ page, context }) => {

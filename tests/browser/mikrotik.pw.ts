@@ -56,7 +56,7 @@ test('imports a MikroTik router twice, edits its protocols and uses REST from th
     await page.goto(base);
     await page.getByLabel('Parolă master', { exact: true }).fill('test vault passphrase');
     await page.getByRole('button', { name: 'Deblochează vaultul' }).click();
-    await page.getByRole('button', { name: 'MikroTik' }).click();
+    await page.getByRole('button', { name: 'MikroTik', exact: true }).click();
 
     const wbx = Object.entries({ host: '127.0.0.1', login: 'ops', note: 'Edge router' }).map(([key, value]) => {
       return Buffer.concat([Buffer.from([1 + key.length + value.length, 0, key.length]), Buffer.from(key + value)]);
@@ -68,9 +68,21 @@ test('imports a MikroTik router twice, edits its protocols and uses REST from th
       await expect(page.getByText(`Adăugate ${added} · Actualizate ${updated} · Omise 0`)).toBeVisible();
     }
     await expect(page.getByRole('cell', { name: 'Edge router', exact: true })).toHaveCount(1);
+    const record = Buffer.concat([Buffer.from('4d3205000000', 'hex'), ...[[1, '127.0.0.1'], [2, 'ops'], [3, 'synthetic']].map(([id, value]) => {
+      const text = Buffer.from(String(value));
+      return Buffer.concat([Buffer.from([Number(id), 0, 0, 0x21, text.length]), text]);
+    })]);
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(record.length);
+    await page.getByLabel('Lista de echipamente (.wbx sau .cdb)').setInputFiles({
+      name: 'Addresses.cdb', mimeType: 'application/octet-stream',
+      buffer: Buffer.concat([Buffer.from('0df01dc0', 'hex'), size, record]),
+    });
+    await page.getByRole('button', { name: 'Importă', exact: true }).click();
+    await expect(page.getByText('Adăugate 0 · Actualizate 1 · Omise 0 · Parole completate 1')).toBeVisible();
     await page.getByRole('button', { name: 'Editează', exact: true }).click();
     const edit = page.getByRole('dialog', { name: 'Editează echipamentul' });
-    await edit.getByLabel('Parolă', { exact: true }).fill('synthetic');
+    await expect(edit.getByLabel('Parolă', { exact: true })).toHaveAttribute('placeholder', 'Parolă salvată');
     await edit.getByLabel('Protocol preferat').selectOption('rest');
     await edit.getByRole('combobox', { name: 'REST', exact: true }).selectOption('1');
     await edit.getByLabel('Port REST').fill(String(portOf(device)));

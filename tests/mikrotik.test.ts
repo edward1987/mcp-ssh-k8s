@@ -37,7 +37,7 @@ function cdb(fields: Record<number, string>) {
   return Buffer.concat([Buffer.from('0df01dc0', 'hex'), size, record]);
 }
 
-it('upserts WinBox address books without copying passwords or replacing transport settings', () => {
+it('upserts WinBox address books and fills missing CDB passwords without replacing saved credentials', () => {
   const vault = fixtureVault();
   for (const layout of [0, 1, 2] as const) {
     const file = wbx({ host: 'ROUTER.example.:8290', login: 'netops', note: 'Edge', pwd: 'source-secret' }, layout);
@@ -45,12 +45,17 @@ it('upserts WinBox address books without copying passwords or replacing transpor
     expect(skipped).toBe(0);
     expect(entries).toEqual([expect.objectContaining({ hostname: 'router.example', name: 'Edge', user: 'netops', winboxPort: 8290 })]);
     expect(JSON.stringify(entries)).not.toContain('source-secret');
-    expect(mergeWinbox(vault, entries)).toEqual({ added: layout === 0 ? 1 : 0, updated: layout === 0 ? 0 : 1 });
+    expect(mergeWinbox(vault, entries)).toEqual({ added: layout === 0 ? 1 : 0, updated: layout === 0 ? 0 : 1, passwordsAdded: 0 });
   }
   const [device] = routers(vault.d);
+  const firstCdb = parseWinbox(cdb({ 1: 'router.example', 2: 'netops', 3: 'cdb-secret' }));
+  expect(mergeWinbox(vault, firstCdb.entries)).toEqual({ added: 0, updated: 1, passwordsAdded: 1 });
+  expect(routers(vault.d)[0]).toMatchObject({ id: device.id, password: 'cdb-secret' });
+  const binaryPassword = cdb({ 1: 'other.example', 2: 'netops', 3: '\u0001opaque' });
+  expect(parseWinbox(binaryPassword).entries[0].password).toBeUndefined();
   saveRouter(vault, { ...device, password: 'vault-secret', preferred: 'api-ssl', ports: { 'api-ssl': 19729 } }, device.id);
   const next = parseWinbox(cdb({ 1: 'router.example', 2: 'netops', 3: 'source-secret', 4: 'New comment', 8: 'Office' }));
-  expect(mergeWinbox(vault, next.entries)).toEqual({ added: 0, updated: 1 });
+  expect(mergeWinbox(vault, next.entries)).toEqual({ added: 0, updated: 1, passwordsAdded: 0 });
   expect(routers(vault.d)).toEqual([expect.objectContaining({
     id: device.id, name: 'New comment', group: 'Office', password: 'vault-secret', preferred: 'api-ssl', ports: { 'api-ssl': 19729 },
   })]);

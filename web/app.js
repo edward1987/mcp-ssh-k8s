@@ -1,6 +1,6 @@
 "use strict";
 const $app = document.getElementById("app");
-const { notify, confirmAction, decorate } = window.SecureUI;
+const { notify, confirmAction, decorate, openDialog } = window.SecureUI;
 let csrf = null, tab = "overview", poll = null, renderSeq = 0, navSeq = 0, viewAbort = new AbortController();
 let identityUser = null, lastApprovals = '', activeVaultId = null, supportsMultiVault = false;
 let auditFilters = { source: 'ai' }, auditPage = 1;
@@ -34,13 +34,40 @@ const act = fn => async (...args) => {
   if (args[0]?.type === 'submit') args[0].preventDefault();
   const button = args[0]?.currentTarget instanceof HTMLButtonElement ? args[0].currentTarget : args[0]?.submitter instanceof HTMLButtonElement ? args[0].submitter : null;
   if (button?.disabled) return;
+  const modal = button?.closest('dialog[open]');
+  const modalBody = modal && (button.closest('form') || modal.querySelector('.workspace-dialog-body') || modal);
+  modalBody?.querySelector('[data-action-error]')?.remove();
   if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
   const finishProgress = window.OperationProgress.start(button?.closest('form, dialog, .card') || document.getElementById('view') || $app, button?.textContent.trim() || 'Procesare date');
-  try { await fn(...args); decorate(); } catch (e) { if (e.name !== 'AbortError' && e.message !== 'locked') notify(e.message, true); }
+  try { await fn(...args); decorate(); } catch (error) {
+    if (error.name !== 'AbortError' && error.message !== 'locked') {
+      if (modal?.open && modalBody?.isConnected) {
+        const feedback = el('<p class="form-feedback" role="alert" data-action-error></p>');
+        feedback.textContent = error.message;
+        modalBody.append(feedback);
+        feedback.scrollIntoView({ block: 'nearest' });
+      } else notify(error.message, true);
+    }
+  }
   finally { finishProgress(); if (button?.isConnected) { button.disabled = false; button.removeAttribute('aria-busy'); } }
 };
 const val = id => document.getElementById(id).value;
 const el = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; };
+function toggleTheme() {
+  const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('mcp-theme', theme); } catch {}
+}
+const brand = `<a class="brand" href="/"><span class="brand-mark" aria-hidden="true">›_</span><strong>MCP SSH</strong></a>`;
+function accessShell(body) {
+  $app.innerHTML = `<div class="access-shell">
+    <header class="access-header">${brand}<div class="access-nav">
+      ${identityUser ? `<span class="access-user">${esc(identityUser.name)}</span><a href="/identity/">Cont și sesiuni →</a>` : ''}
+      ${identityUser?.role === 'administrator' ? '<a href="/identity/admin">Administrare instanță →</a>' : ''}
+      <button type="button" data-access-theme aria-label="Schimbă tema">◐</button></div></header>
+    ${body}</div>`;
+  $app.querySelector('[data-access-theme]').onclick = toggleTheme;
+}
 const navigation = [
   ['vaults', '▣', 'Vaulturi', 'Vaulturi personale, backup criptat și transfer între servere.'],
   ['overview', '◈', 'Privire de ansamblu', 'Starea infrastructurii și evenimentele recente, într-un singur loc.'],
@@ -56,7 +83,8 @@ const navigation = [
   ['settings', '⚙', 'Setări', 'Blocare automată, limite și parola master.'],
 ];
 function entry(title, description, actions = '') {
-  $app.innerHTML = `<main class="entry"><div class="brand-mark" aria-hidden="true">›_</div><div class="eyebrow">MCP SSH · Control Center</div><h1>${esc(title)}</h1><p class="mut">${esc(description)}</p>${actions}<p class="entry-note">Acces individual · OAuth · MFA<br>Credențialele SSH rămân în vaultul criptat.</p></main>`;
+  accessShell(`<main class="access-content access-single" id="view"><section class="access-panel"><h1>${esc(title)}</h1>
+    <p class="mut">${esc(description)}</p><div class="access-actions">${actions}</div></section></main>`);
 }
 async function updateBadges() {
   const [a, cl] = await Promise.all([api('GET', '/api/approvals', undefined, true), api('GET', '/api/checklist', undefined, true)]);
@@ -68,7 +96,7 @@ async function updateBadges() {
 async function switchTab(nextTab) {
   if (!navigation.some(n => n[0] === nextTab)) return;
   viewAbort.abort(); viewAbort = new AbortController(); tab = nextTab; const sequence = ++navSeq;
-  $app.querySelector('.shell')?.classList.remove('nav-open');
+  document.querySelector('.workspace-nav-dialog[open]')?.close();
   document.querySelectorAll('nav button').forEach(b => { b.classList.toggle('on', b.dataset.t === tab); b.setAttribute('aria-current', b.dataset.t === tab ? 'page' : 'false'); });
   const current = navigation.find(n => n[0] === tab);
   document.getElementById('page-title').textContent = current[2]; document.getElementById('page-description').textContent = current[3]; document.getElementById('breadcrumb-page').textContent = current[2];
@@ -77,6 +105,82 @@ async function switchTab(nextTab) {
   catch (error) { if (error.name !== 'AbortError' && error.message !== 'locked' && sequence === navSeq) { view.innerHTML = `<div class="view-error"><h3>Nu am putut încărca datele</h3><p>${esc(error.message)}</p><button id="retry-view">Încearcă din nou</button></div>`; document.getElementById('retry-view').onclick = () => switchTab(tab); } }
   finally { if (sequence === navSeq && view.isConnected) view.removeAttribute('aria-busy'); }
 }
+const visibleNavigation = () => navigation.filter(([id]) => supportsMultiVault || id !== 'vaults');
+function navigationMarkup() {
+  const groups = [
+    ['Spațiu de lucru', ['overview', 'vaults']],
+    ['Infrastructură', ['hosts', 'mikrotik', 'k8s', 'keys', 'import']],
+    ['Acces și control', ['clients', 'approvals', 'checklist', 'audit', 'settings']],
+  ];
+  return groups.map(([label, ids]) => `<div class="workspace-nav-group"><p class="nav-label">${label}</p>
+    ${ids.flatMap(id => visibleNavigation().filter(item => item[0] === id)).map(([id, symbol, title]) =>
+      `<button type="button" data-t="${id}"><span class="nav-symbol" aria-hidden="true">${symbol}</span>${title}<span id="badge-${id}" class="workspace-nav-count"></span></button>`).join('')}</div>`).join('');
+}
+function openPageSearch() {
+  if (!csrf || document.querySelector('dialog[open]')) return;
+  const content = el(`<div class="workspace-dialog-body navigation-search">
+    <label for="workspace-search">Nume pagină</label><input id="workspace-search" type="search" autocomplete="off" placeholder="De exemplu: MikroTik, audit, vaulturi" autofocus>
+    <ul class="navigation-results"></ul><p class="mut" data-no-page hidden>Nicio pagină găsită.</p></div>`);
+  const dialog = openDialog('Mergi la o pagină', content, { className: 'workspace-search-dialog' });
+  const search = content.querySelector('input'), list = content.querySelector('ul');
+  const build = () => {
+    const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+    const query = normalize(search.value.trim());
+    const pages = visibleNavigation().filter(([id, , title, description]) => normalize([id, title, description].join(' ')).includes(query));
+    list.innerHTML = pages.map(([id, symbol, title]) => `<li><button type="button" data-jump="${id}"><span aria-hidden="true">${symbol}</span>${title}<span aria-hidden="true">→</span></button></li>`).join('');
+    content.querySelector('[data-no-page]').hidden = pages.length > 0;
+  };
+  search.oninput = build;
+  search.onkeydown = event => {
+    const first = list.querySelector('button');
+    if (event.key === 'Enter' && first) { event.preventDefault(); first.click(); }
+    if (event.key === 'ArrowDown' && first) { event.preventDefault(); first.focus(); }
+  };
+  list.onclick = event => {
+    const button = event.target.closest('button[data-jump]');
+    if (button) { dialog.close(); void switchTab(button.dataset.jump); }
+  };
+  build();
+}
+function renderWorkspace(user) {
+  $app.innerHTML = `<div class="shell workspace-shell">
+    <aside class="sidebar"><div class="workspace-brand">${brand}</div><nav aria-label="Navigare principală">${navigationMarkup()}</nav>
+      <div class="sidebar-bottom">
+        ${user.role === 'administrator' ? '<a href="/identity/admin">Administrare instanță ↗</a>' : ''}
+        <a href="/identity/">Conturi și acces ↗</a><a href="/identity/shares">Partajări temporare ↗</a>
+        <button class="b d" type="button" id="lock">Blochează vaultul</button>
+      </div>
+    </aside>
+    <div class="workspace"><header class="topbar"><div class="workspace-location">
+      <button class="mobile-toggle" id="menu-toggle" aria-label="Deschide meniul" aria-expanded="false">☰</button>
+      <span class="breadcrumb"><strong id="breadcrumb-page"></strong></span></div>
+      <div class="top-actions"><button type="button" id="page-search"><span>Caută pagină</span><kbd aria-hidden="true">Ctrl K</kbd></button>
+      <button type="button" id="connection-state" class="vault-switch" ${supportsMultiVault ? '' : 'disabled'} title="Deschide Vaulturi"></button>
+      <button id="theme-toggle" aria-label="Schimbă tema">◐</button></div></header>
+      <main class="content"><div class="page-intro"><div><h1 id="page-title"></h1><p id="page-description"></p></div></div>
+      <section id="view" tabindex="-1" aria-label="Conținut pagină"></section></main>
+    </div></div>`;
+  const shell = $app.querySelector('.shell'), sidebar = shell.querySelector('.sidebar');
+  sidebar.querySelectorAll('nav button').forEach(button => { button.onclick = () => switchTab(button.dataset.t); });
+  document.getElementById('lock').onclick = act(async () => { await api('POST', '/api/lock', {}); clearSensitive(); await render(); });
+  document.getElementById('theme-toggle').onclick = toggleTheme;
+  document.getElementById('page-search').onclick = openPageSearch;
+  document.getElementById('connection-state').onclick = () => switchTab('vaults');
+  const menu = document.getElementById('menu-toggle');
+  menu.onclick = () => {
+    const dialog = openDialog('Navigare', sidebar, { className: 'workspace-nav-dialog' });
+    menu.setAttribute('aria-expanded', 'true');
+    dialog.addEventListener('close', () => {
+      if (shell.isConnected) shell.prepend(sidebar);
+      menu.setAttribute('aria-expanded', 'false');
+    }, { once: true });
+  };
+}
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && csrf && !document.querySelector('dialog[open]')) {
+    event.preventDefault(); openPageSearch();
+  }
+});
 function schedulePoll() {
   clearTimeout(poll);
   poll = setTimeout(async () => {
@@ -105,53 +209,135 @@ async function render() {
     if (response.status === 401) { clearSensitive(); entry('Sesiunea a expirat', 'Autentifică-te din nou pentru a accesa administrarea.', '<a class="button p" href="/identity/login">Autentificare</a>'); return; }
     const status = await response.json(); if (sequence !== renderSeq) return;
     supportsMultiVault = !!status.multiVault;
-    if (!status.unlocked) { clearSensitive(); renderLogin(status.exists, status.legacyAvailable); if (supportsMultiVault) await renderVaultManager($app, true); return; }
-    csrf = status.csrf; activeVaultId = status.vaultId;
-    if (!document.getElementById('view')) {
-      $app.innerHTML = `<div class="shell"><aside class="sidebar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">›_</span><span><strong>MCP SSH</strong><small>Control Center</small></span></a><nav aria-label="Navigare principală"><span class="nav-label">Infrastructură</span>${navigation.filter(n => supportsMultiVault || n[0] !== 'vaults').map((n,i) => `${i === 6 ? '<span class="nav-label">Conectare și control</span>' : ''}<button data-t="${n[0]}"><span class="nav-symbol" aria-hidden="true">${n[1]}</span>${n[2]}<span id="badge-${n[0]}"></span></button>`).join('')}</nav><div class="sidebar-bottom">${identityUser.role === 'administrator' ? '<a class="button" href="/identity/admin">Administrare instanță ↗</a>' : ''}<a class="button" href="/identity/">Conturi și acces ↗</a><a class="button" href="/identity/shares">Partajări temporare ↗</a><button class="b d" id="lock">Blochează vaultul</button><span class="mut">Autentificare individuală<br>Permisiuni verificate pe server</span></div></aside><div class="workspace"><header class="topbar"><div class="row"><button class="mobile-toggle" id="menu-toggle" aria-label="Deschide meniul" aria-expanded="false">☰</button><span class="breadcrumb">Workspace / <strong id="breadcrumb-page"></strong></span></div><div class="top-actions"><span class="state" id="connection-state">Vault deblocat</span><span class="user-chip">${esc(identity.user.name)} · ${identity.user.role === 'administrator' ? 'Administrator conturi' : 'Utilizator'}</span><button id="theme-toggle" aria-label="Schimbă tema">◐</button></div></header><main class="content"><div class="page-intro"><div><div class="eyebrow">Administrare infrastructură</div><h1 id="page-title"></h1><p id="page-description"></p></div></div><section id="view" tabindex="-1" aria-label="Conținut pagină"></section></main></div></div>`;
-      $app.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.t));
-      document.getElementById('lock').onclick = act(async () => { await api('POST', '/api/lock', {}); clearSensitive(); await render(); });
-      document.getElementById('theme-toggle').onclick = () => { const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = theme; try { localStorage.setItem('mcp-theme', theme); } catch {} };
-      document.getElementById('menu-toggle').onclick = event => { const open = $app.querySelector('.shell').classList.toggle('nav-open'); event.currentTarget.setAttribute('aria-expanded', String(open)); };
+    if (!status.unlocked) {
+      clearSensitive();
+      renderLogin(status);
+      if (supportsMultiVault) await renderVaultManager(document.getElementById('access-vaults'), true);
+      return;
     }
+    csrf = status.csrf; activeVaultId = status.vaultId;
+    if (!$app.querySelector('.shell')) renderWorkspace(identity.user);
     document.getElementById('connection-state').textContent = status.vaultName || 'Vault deblocat';
     document.getElementById('legacy-migration')?.remove();
     if (status.legacyAvailable) appendLegacyMigration(document.querySelector('.content'), status.exists);
     await switchTab(tab); if (sequence === renderSeq && csrf) schedulePoll();
   } catch (e) { if (sequence === renderSeq) { clearSensitive(); entry('Serviciu indisponibil', 'Verifică dacă aplicația rulează și reîncarcă pagina.', '<a class="button p" href="/">Reîncarcă</a>'); } }
 }
-function renderLogin(exists, legacyAvailable = false) {
-  $app.innerHTML = `<form id="login" class="card"><a class="brand" href="/identity/"><span class="brand-mark" aria-hidden="true">›_</span><span><strong>MCP SSH</strong><small>Vault criptat</small></span></a><h2>${exists ? "Vaultul este blocat" : "Creează vaultul personal"}</h2><p class="mut">Ești autentificat ca ${esc(identityUser?.name)}. Introdu parola master pentru acces la infrastructură.</p><div class="security-banner"><strong>Parola master</strong> decriptează vaultul. Este separată de parola contului.</div><input type="text" name="username" value="mcp-ssh-vault" autocomplete="username" hidden><label for="pw">Parolă master</label><input required type="password" id="pw" name="password" autocomplete="current-password"><button type="submit" class="b p">${exists ? "Deblochează vaultul" : "Creează vaultul"}</button><span id="err" class="bad" role="alert"></span><p class="form-note"><a href="/identity/">Cont și sesiuni →</a>${identityUser?.role === 'administrator' ? ' · <a href="/identity/admin">Administrare instanță →</a>' : ''}</p></form>`;
-  document.getElementById('login').onsubmit = async event => {
-    event.preventDefault(); const button = event.submitter; button.disabled = true;
-    const finishProgress = window.OperationProgress.start(event.currentTarget, button.textContent.trim());
-    try { const result = await api('POST', exists ? '/api/unlock' : '/api/setup', { password: val('pw') }); document.getElementById('pw').value = ''; csrf = result.csrf;
-      if (result.recoveryKey) { entry('Salvează cheia de recuperare', 'Fără parola master sau această cheie, datele nu pot fi recuperate.', `<pre>${esc(result.recoveryKey)}</pre><button id="recovery-saved" class="p">Am păstrat cheia în siguranță</button>`); document.getElementById('recovery-saved').onclick = () => render(); } else await render(); }
-    catch (e) { const error = document.getElementById('err'); if (error) error.textContent = e.message; }
-    finally { finishProgress(); if (button.isConnected) button.disabled = false; }
+function showRecoveryKey(key, buttonLabel = 'Am păstrat cheia în siguranță') {
+  clearSensitive();
+  entry('Vault creat', 'Salvează cheia de recuperare pentru a finaliza configurarea.');
+  const body = el(`<div class="workspace-dialog-body">
+    <p>Păstrează cheia separat de backup. O poți folosi pentru a recupera vaultul dacă uiți parola master.</p>
+    <pre class="recovery-key">${esc(key)}</pre>
+    <p data-copy-status class="mut" role="status"></p><div class="dialog-actions">
+      <button type="button" data-copy-key>Copiază cheia</button><button type="button" class="p" id="recovery-saved">${esc(buttonLabel)}</button></div></div>`);
+  const dialog = openDialog('Salvează cheia de recuperare', body, { dismissible: false });
+  body.querySelector('[data-copy-key]').onclick = async () => {
+    const feedback = body.querySelector('[data-copy-status]');
+    try { await navigator.clipboard.writeText(key); feedback.textContent = 'Cheie copiată.'; }
+    catch {
+      const selection = getSelection(), range = document.createRange();
+      range.selectNodeContents(body.querySelector('pre')); selection.removeAllRanges(); selection.addRange(range);
+      feedback.textContent = 'Cheia este selectată. Copiaz-o folosind tastatura.';
+    }
   };
-  const recovery = document.createElement('div'); recovery.className = 'entry';
-  recovery.innerHTML = `<details><summary>Recuperare vault personal</summary><label>Parolă master nouă<input type="password" id="recovery-password" autocomplete="new-password"></label><label>Cheie de recuperare<input type="password" id="recovery-secret"></label><button id="recover-vault">Recuperează</button><p class="bad" id="recovery-error" role="alert"></p></details>`; $app.append(recovery);
-  document.getElementById('recover-vault').onclick = act(async () => { const result = await api('POST', '/api/recover', { password: val('recovery-password'), recovery: val('recovery-secret') }); entry('Salvează cheia de recuperare', 'Păstrează cheia separat de aplicație.', `<pre>${esc(result.recoveryKey)}</pre><button id="recovery-saved">Continuă</button>`); document.getElementById('recovery-saved').onclick = () => render(); });
-  if (legacyAvailable) appendLegacyMigration($app, exists);
-  document.getElementById('pw').focus();
+  body.querySelector('#recovery-saved').onclick = () => { dialog.close(); clearSensitive(); void render(); };
+}
+function vaultForm(title, content, submit, handler) {
+  const form = el(`<form class="workspace-dialog-body vault-form">${content}<p class="form-feedback" role="alert" hidden></p>
+    <div class="dialog-actions"><button type="button" data-cancel>Anulează</button><button type="submit" class="p">${esc(submit)}</button></div></form>`);
+  const dialog = openDialog(title, form);
+  form.querySelector('[data-cancel]').onclick = () => { if (!form.querySelector('[aria-busy="true"]')) dialog.close(); };
+  form.onsubmit = act(async () => {
+    const feedback = form.querySelector('.form-feedback');
+    feedback.hidden = true;
+    try { await handler(new FormData(form), dialog); }
+    catch (error) {
+      if (error.message !== 'locked') { feedback.textContent = error.message; feedback.hidden = false; }
+    }
+  });
+  return dialog;
+}
+const masterInput = (name, label, create = false) => `<label class="form-field">${esc(label)}
+  <input name="${name}" type="password" required ${create ? 'minlength="12" autocomplete="new-password"' : 'autocomplete="current-password"'} maxlength="1024"></label>`;
+function recoverVault(name) {
+  vaultForm('Recuperează vaultul', `<p>Folosește cheia de recuperare pentru <strong>${esc(name)}</strong> și setează o parolă nouă.</p>
+    <label class="form-field">Cheie de recuperare<input name="recovery" required autocomplete="off" spellcheck="false"></label>
+    ${masterInput('password', 'Parolă master nouă', true)}`, 'Recuperează', async (fields, dialog) => {
+    const result = await api('POST', '/api/recover', { password: fields.get('password'), recovery: fields.get('recovery') });
+    if (dialog.isConnected) showRecoveryKey(result.recoveryKey);
+  });
+}
+function renderLogin(status) {
+  const { exists, legacyAvailable } = status;
+  const name = status.vaultName || 'Vault personal';
+  const title = exists ? 'Deblochează vaultul' : 'Creează vaultul personal';
+  accessShell(`<main id="view" class="access-content ${supportsMultiVault ? 'access-grid' : 'access-single'}">
+    <section class="access-panel access-unlock">
+      <div class="access-panel-heading"><span class="vault-symbol" aria-hidden="true">▣</span>
+      <span class="access-state">${exists ? 'Blocat' : 'De configurat'}</span></div>
+      <h1>${title}</h1>
+      <p class="access-vault-name">${esc(name)}</p>
+      <form id="login">
+        <input type="text" name="username" value="mcp-ssh-vault" autocomplete="username" hidden>
+        <label for="pw">Parolă master</label>
+        <div class="password-control"><input name="password" id="pw" type="password" required maxlength="1024" aria-describedby="unlock-hint"
+          ${exists ? 'autocomplete="current-password"' : 'autocomplete="new-password" minlength="12"'}>
+          <button type="button" id="show-master" aria-controls="pw" aria-pressed="false">Arată</button></div>
+        <p id="unlock-hint" class="mut">${exists ? 'Folosește parola master a acestui vault.' : 'Alege o parolă de cel puțin 12 caractere.'}</p>
+        <p id="err" class="form-feedback" role="alert" hidden></p>
+        <button type="submit" class="p unlock-submit">${exists ? 'Deblochează vaultul' : 'Creează vaultul'}</button>
+      </form>
+      ${exists && supportsMultiVault ? '<button type="button" class="text-action" id="recover-vault">Recuperează vaultul</button>' : ''}
+      ${legacyAvailable ? '<div id="legacy-slot"></div>' : ''}
+    </section>
+    ${supportsMultiVault ? '<div id="access-vaults" aria-busy="true"><div class="loading" role="status" aria-label="Se încarcă vaulturile"></div></div>' : ''}
+    </main>`);
+  const form = document.getElementById('login');
+  const password = form.querySelector('#pw');
+  const show = form.querySelector('#show-master');
+  show.onclick = () => {
+    const visible = password.type === 'password';
+    password.type = visible ? 'text' : 'password';
+    show.textContent = visible ? 'Ascunde' : 'Arată';
+    show.setAttribute('aria-pressed', String(visible));
+  };
+  form.onsubmit = act(async () => {
+    const feedback = form.querySelector('#err');
+    feedback.hidden = true;
+    password.removeAttribute('aria-invalid');
+    try {
+      const result = await api('POST', exists ? '/api/unlock' : '/api/setup', { password: password.value });
+      form.reset();
+      if (!form.isConnected) return;
+      if (result.recoveryKey) showRecoveryKey(result.recoveryKey);
+      else await render();
+    } catch (error) {
+      if (error.message !== 'locked') {
+        password.setAttribute('aria-invalid', 'true');
+        feedback.textContent = error.message;
+        feedback.hidden = false;
+      }
+    }
+  });
+  const recover = document.getElementById('recover-vault');
+  if (recover) recover.onclick = () => recoverVault(name);
+  if (legacyAvailable) appendLegacyMigration(document.getElementById('legacy-slot'), exists);
 }
 function appendLegacyMigration(target, exists) {
-  const panel = el(`<div class="card" id="legacy-migration"><h2>Vaultul vechi este disponibil</h2><p>Datele vechi sunt încă în <code>vault.json</code>. Nu au fost atribuite automat contului tău.</p><p class="form-note">${exists ? 'Poți importa în vaultul personal dacă este gol. Datele existente nu vor fi suprascrise; cheia sa de recuperare rămâne valabilă.' : 'Importul creează vaultul tău personal și păstrează o copie de siguranță a celui vechi.'}</p><form id="legacy-migration-form"><label for="legacy-password">Parola master a vaultului vechi</label><input required type="password" id="legacy-password" autocomplete="current-password"><label for="legacy-personal-password">${exists ? 'Parola master a vaultului personal existent' : 'Parolă master pentru noul vault personal'}</label><input required minlength="12" maxlength="1024" type="password" id="legacy-personal-password" autocomplete="${exists ? 'current-password' : 'new-password'}"><label><input required type="checkbox" name="confirm"> Confirm că vaultul vechi îmi aparține și îl import în acest cont.</label><button type="submit" class="p">Importă vaultul vechi în contul meu</button><p class="bad" id="migration-error" role="alert"></p></form></div>`);
+  const panel = el(`<section class="migration-callout" id="legacy-migration"><h2>Vaultul vechi este disponibil</h2>
+    <button type="button" class="text-action">Importă vaultul vechi</button></section>`);
   target.prepend(panel);
-  panel.querySelector('form').onsubmit = act(async () => {
-    const error = panel.querySelector('#migration-error'); error.textContent = '';
-    try {
-      const result = await api('POST', '/api/migrate', { oldPassword: val('legacy-password'), password: val('legacy-personal-password') });
-      panel.querySelectorAll('input[type=password]').forEach(input => { input.value = ''; });
-      if (result.recoveryKey) {
-        entry('Salvează cheia de recuperare', 'Vaultul vechi a fost importat. Păstrează această cheie separat de aplicație.', `<pre>${esc(result.recoveryKey)}</pre><button id="recovery-saved">Deschide vaultul</button>`);
-        document.getElementById('recovery-saved').onclick = () => render();
-      } else {
-        await render(); notify('Vaultul vechi a fost importat. Cheia de recuperare existentă rămâne valabilă.');
-      }
-    } catch (failure) { error.textContent = failure.message; }
-  });
+  panel.querySelector('button').onclick = () => vaultForm('Importă vaultul vechi', `
+    <p>${exists ? 'Importul este disponibil când vaultul personal este gol. Cheia de recuperare existentă rămâne valabilă.' : 'Aplicația creează un vault personal și păstrează o copie a vaultului vechi.'}</p>
+    ${masterInput('oldPassword', 'Parola master a vaultului vechi')}
+    ${masterInput('password', exists ? 'Parola master a vaultului personal existent' : 'Parolă master pentru noul vault personal', !exists)}
+    <label class="instance-check"><input required type="checkbox" name="confirm"><span>Confirm că vaultul vechi îmi aparține și îl import în acest cont.</span></label>`,
+    'Importă vaultul vechi în contul meu', async (fields, dialog) => {
+      const result = await api('POST', '/api/migrate', { oldPassword: fields.get('oldPassword'), password: fields.get('password') });
+      if (result.recoveryKey) showRecoveryKey(result.recoveryKey, 'Deschide vaultul');
+      else { dialog.close(); await render(); notify('Vaultul vechi a fost importat.'); }
+    });
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(poll); else if (csrf) { void api('GET', '/api/status', undefined, true).then(() => schedulePoll()).catch(() => {}); } });
@@ -168,55 +354,84 @@ window.addEventListener('pagehide', () => clearSensitive());
 
 // ---- views ----
 async function renderVaultManager(container, compact = false) {
-  const state = await api('GET', '/api/vaults');
-  const options = state.vaults.map(v => `<option value="${esc(v.id)}" ${v.selected ? 'selected' : ''}>${esc(v.name)}${v.unlocked ? ' · deschis' : ' · blocat'}</option>`).join('');
-  const panel = el(`<section class="card vault-manager"><div class="section-title"><h2>Vaulturile mele</h2><span class="tag">${state.vaults.length} vaulturi</span></div><p class="mut">Un singur vault poate fi deschis în contul tău. Deschiderea altuia îl blochează automat pe cel anterior, inclusiv în celelalte sesiuni.</p>
-    <form id="vault-select-form"><div><label for="vault-select">Vault personal</label><select id="vault-select">${options}</select></div>${compact ? '' : '<label for="vault-open-password">Parola vaultului ales<input id="vault-open-password" type="password" autocomplete="current-password"></label>'}<button type="submit">${compact ? 'Alege vaultul' : 'Deschide vaultul ales'}</button></form>
-    <details ${compact ? '' : 'open'}><summary>Creează un vault</summary><form id="vault-create-form"><label for="vault-create-name">Nume vault nou<input id="vault-create-name" required maxlength="100"></label><label for="vault-create-password">Parolă pentru vaultul nou<input id="vault-create-password" type="password" required minlength="12" maxlength="1024" autocomplete="new-password"></label><button class="p" type="submit">Creează vault</button></form></details>
-    <details ${compact ? '' : 'open'}><summary>Importă un vault complet</summary><p class="mut">Încarcă backupul criptat exportat din această aplicație. Se creează un vault nou; ai nevoie de parola master originală. Cheia de recuperare originală rămâne valabilă. Conturile și permisiunile altui server nu sunt importate.</p><form id="vault-import-form"><label for="vault-import-name">Nume pentru vaultul importat<input id="vault-import-name" required maxlength="100"></label><label for="vault-import-file">Fișier backup criptat<input id="vault-import-file" type="file" accept=".json,application/json" required></label><label for="vault-import-password">Parola master din backup<input id="vault-import-password" type="password" required maxlength="1024" autocomplete="current-password"></label><button type="submit">Importă vault</button></form></details>
-    ${!compact && csrf ? '<details><summary>Exportă vaultul deschis</summary><p class="mut">Backupul include toate hosturile, parolele SSH, cheile private, configurațiile Kubernetes, amprentele, checklistul și setările. Fișierul este criptat cu parola master existentă și poate fi importat pe alt server.</p><form id="vault-export-form"><label for="vault-export-password">Confirmă parola master<input id="vault-export-password" type="password" required autocomplete="current-password"></label><button type="submit">Descarcă backup criptat</button></form></details>' : ''}
-    <p class="form-note">Vaulturile sunt private. Administratorii gestionează conturile; fiecare utilizator gestionează propriile vaulturi.</p></section>`);
-  container.append(panel);
+  const sequence = navSeq;
+  let state;
+  try { state = await api('GET', '/api/vaults'); }
+  catch (error) {
+    if (container.isConnected && sequence === navSeq && error.message !== 'locked') {
+      container.removeAttribute('aria-busy');
+      container.innerHTML = '<div class="view-error"><p>Lista vaulturilor nu a putut fi încărcată.</p><button type="button">Reîncearcă</button></div>';
+      container.querySelector('button').onclick = () => renderVaultManager(container, compact);
+    }
+    return;
+  }
+  if (!container.isConnected || sequence !== navSeq) return;
+  const panel = el(`<section class="${compact ? 'access-panel' : 'workspace-section'} vault-inventory">
+    <div class="vault-panel-heading"><h2>Vaulturile mele</h2><span class="vault-count">${state.vaults.length}</span></div>
+    <ul class="vault-list">${state.vaults.map(v => `<li class="vault-list-item"${v.selected ? ' data-selected' : ''}>
+      <span class="vault-symbol" aria-hidden="true">▣</span><div class="vault-description"><strong>${esc(v.name)}</strong>
+      <span>${v.selected ? 'Selectat · ' : ''}${v.unlocked ? compact ? 'Deschis în altă sesiune' : 'Deschis' : v.exists ? 'Blocat' : 'De configurat'}</span></div>
+      ${compact && v.selected || !compact && v.unlocked ? '' : `<button type="button" class="vault-open-action" data-vault-open="${esc(v.id)}"
+      aria-label="${v.exists ? 'Deschide' : 'Alege'} ${esc(v.name)}">${v.exists ? 'Deschide' : 'Alege'}</button>`}
+    </li>`).join('')}</ul>
+    <div class="vault-actions">
+      <button type="button" class="${compact ? '' : 'p'}" data-vault-create>Creează un vault</button>
+      <button type="button" data-vault-import>Importă backup</button>
+      ${!compact && csrf ? '<button type="button" data-vault-export>Exportă vaultul deschis</button>' : ''}
+    </div></section>`);
+  container.replaceChildren(panel);
+  if (compact) container.removeAttribute('aria-busy');
   const management = (url, body) => api('POST', url, { ...body, csrf: state.csrf });
-  panel.querySelector('#vault-select-form').onsubmit = act(async () => {
-    const id = val('vault-select');
-    await management(`/api/vaults/${encodeURIComponent(id)}/${compact ? 'select' : 'open'}`, compact ? {} : { password: val('vault-open-password') });
-    clearSensitive(); await render();
-  });
-  panel.querySelector('#vault-create-form').onsubmit = act(async () => {
-    const result = await management('/api/vaults', { name: val('vault-create-name'), password: val('vault-create-password') });
+  const switchVault = async (id, password) => {
+    await management(`/api/vaults/${encodeURIComponent(id)}/${password === undefined ? 'select' : 'open'}`, password === undefined ? {} : { password });
     clearSensitive();
-    entry('Salvează cheia de recuperare', 'Aceasta este cheia noului vault. Păstreaz-o separat de backup.', `<pre>${esc(result.recoveryKey)}</pre><button id="vault-key-saved">Am salvat cheia</button>`);
-    document.getElementById('vault-key-saved').onclick = () => render();
+    await render();
+  };
+  panel.querySelectorAll('[data-vault-open]').forEach(button => {
+    const vault = state.vaults.find(item => item.id === button.dataset.vaultOpen);
+    button.onclick = vault.exists ? () => vaultForm('Deschide vaultul', `
+      <p>Vault selectat pentru deschidere: <strong>${esc(vault.name)}</strong>.</p>
+      ${!compact ? '<p class="mut">Vaultul deschis acum se va bloca după autentificare.</p>' : ''}
+      ${masterInput('password', 'Parolă master')}`, 'Deschide vaultul', fields => switchVault(vault.id, fields.get('password')))
+      : act(() => switchVault(vault.id));
   });
-  panel.querySelector('#vault-import-form').onsubmit = act(async () => {
-    const file = document.getElementById('vault-import-file').files[0];
-    if (!file || file.size > 18 * 1024 * 1024) throw new Error('Alege un backup JSON de maximum 18 MiB.');
+  panel.querySelector('[data-vault-create]').onclick = () => vaultForm('Creează un vault', `
+    <label class="form-field">Nume vault nou<input name="name" required maxlength="100" autocomplete="off"></label>
+    ${masterInput('password', 'Parolă pentru vaultul nou', true)}`, 'Creează vault', async fields => {
+    const result = await management('/api/vaults', { name: fields.get('name'), password: fields.get('password') });
+    showRecoveryKey(result.recoveryKey, 'Am salvat cheia');
+  });
+  panel.querySelector('[data-vault-import]').onclick = () => vaultForm('Importă un backup criptat', `
+    <p>Alege un backup JSON exportat din MCP SSH. Importul creează un vault separat și păstrează cheia lui de recuperare.</p>
+    <label class="form-field">Fișier backup criptat<input name="file" type="file" accept=".json,application/json" required></label>
+    <label class="form-field">Nume pentru vaultul importat<input name="name" required maxlength="100" autocomplete="off"></label>
+    ${masterInput('password', 'Parola master din backup')}`, 'Importă vault', async fields => {
+    const file = fields.get('file');
+    if (!file?.size || file.size > 18 * 1024 * 1024) throw new Error('Alege un backup JSON de maximum 18 MiB.');
     let backup; try { backup = JSON.parse(await file.text()); } catch { throw new Error('Fișierul nu conține un backup JSON valid.'); }
-    await management('/api/vaults/import', { name: val('vault-import-name'), password: val('vault-import-password'), backup });
+    await management('/api/vaults/import', { name: fields.get('name'), password: fields.get('password'), backup });
     clearSensitive(); await render(); notify('Vault importat și deschis.');
   });
-  const exportForm = panel.querySelector('#vault-export-form');
-  if (exportForm) exportForm.onsubmit = act(async () => {
-    const backup = await api('POST', '/api/vaults/export', { password: val('vault-export-password') });
+  const exportButton = panel.querySelector('[data-vault-export]');
+  if (exportButton) exportButton.onclick = () => vaultForm('Exportă vaultul deschis', `
+    <p>Descarcă o copie criptată. Pentru import vei avea nevoie de parola master.</p>
+    ${masterInput('password', 'Confirmă parola master')}`, 'Descarcă backup criptat', async (fields, dialog) => {
+    const backup = await api('POST', '/api/vaults/export', { password: fields.get('password') });
     const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url; a.download = `vault-${state.selectedId}-${new Date().toISOString().slice(0,10)}.json`; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000); exportForm.reset(); notify('Backup criptat descărcat.');
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = `vault-${state.selectedId}-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    dialog.close(); notify('Backup criptat descărcat.');
   });
 }
 
 const routerProtocols = [['ssh', 'SSH'], ['api', 'API'], ['api-ssl', 'API-SSL'], ['rest', 'REST']];
 const routerProtocolOptions = preferred => routerProtocols.map(([value, name]) =>
   `<option value="${value}" ${value === preferred ? 'selected' : ''}>${name}</option>`).join('');
+const routerCanAuthenticate = (router, protocol) => router.hasPassword || (protocol === 'ssh' && !!router.sshKeyId);
 
 function routerDialog(title, content) {
-  const dialog = el(`<dialog aria-label="${esc(title)}"><div class="section-title"><h3>${esc(title)}</h3><button type="button" data-close>Închide</button></div>${content}</dialog>`);
-  document.body.append(dialog);
-  dialog.querySelector('[data-close]').onclick = () => dialog.close();
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  decorate(dialog);
-  dialog.showModal();
-  return dialog;
+  return openDialog(title, el(`<div class="workspace-dialog-body">${content}</div>`));
 }
 
 async function renderMikrotik() {
@@ -228,11 +443,12 @@ async function renderMikrotik() {
     <div class="section-title"><h3>Echipamente</h3><button type="button" class="b p" id="mk-new">Adaugă echipament</button></div>
     ${devices.length ? `<div class="table-wrap"><table><thead><tr><th>Echipament</th><th>Adresă</th><th>Utilizator</th><th>Protocol preferat</th><th>Acțiuni</th></tr></thead><tbody>
       ${devices.map(router => `<tr><td><strong>${esc(router.name)}</strong>${router.group ? `<br><span class="mut">${esc(router.group)}</span>` : ''}</td>
-        <td>${esc(router.hostname)}</td><td>${esc(router.user)}</td><td>${esc(routerProtocols.find(([id]) => id === router.preferred)?.[1])}</td>
+        <td>${esc(router.hostname)}</td><td>${esc(router.user)}</td><td>${esc(routerProtocols.find(([id]) => id === router.preferred)?.[1])}
+          ${routerCanAuthenticate(router, router.preferred) ? '' : '<br><span class="tag bad">Credențiale lipsă</span>'}</td>
         <td><div class="row"><button type="button" data-mk-access="${esc(router.id)}">Conectare</button><button type="button" data-mk-edit="${esc(router.id)}">Editează</button><button type="button" class="b d" data-mk-delete="${esc(router.id)}">Șterge</button></div></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty-state">Adaugă un echipament sau importă lista din WinBox.</div>'}
     </div><form class="card" id="mk-import"><h3>Import WinBox</h3><label>Lista de echipamente (.wbx sau .cdb)<input name="file" type="file" accept=".wbx,.cdb" required></label>
-      <p class="mut">Reimportul actualizează echipamentele după adresă și utilizator. Parolele se configurează separat.</p>
+      <p class="mut">Reimportul recunoaște echipamentele după adresă și utilizator. Parolele disponibile în lista CDB completează intrările fără parolă.</p>
       <button type="submit" class="b">Importă</button></form>`;
 
   const form = (router = {}) => {
@@ -275,14 +491,22 @@ async function renderMikrotik() {
   const access = router => {
     const dialog = routerDialog(router.name, `<div class="row"><label>Protocol<select id="mk-protocol">${routerProtocolOptions(router.preferred)}</select></label>
       <button type="button" id="mk-test">Testează conexiunea</button></div>
+      <div id="mk-auth-hint" class="form-feedback" hidden><span></span> <button type="button" class="text-action">Editează credențialele →</button></div>
       <form><div id="mk-operation"></div><button class="b p" type="submit">Execută</button></form>
       <pre id="mk-result" role="status" hidden></pre>`);
     const endpoint = '/api/mikrotik/' + encodeURIComponent(router.id);
     const protocol = dialog.querySelector('#mk-protocol');
     const fields = dialog.querySelector('#mk-operation');
     const output = dialog.querySelector('#mk-result');
+    const authHint = dialog.querySelector('#mk-auth-hint');
+    authHint.querySelector('button').onclick = () => { dialog.close(); form(router); };
     const show = result => { if (!dialog.isConnected || !active()) return; output.hidden = false; output.textContent = JSON.stringify(result, null, 2); };
     const update = () => {
+      const needsCredential = !routerCanAuthenticate(router, protocol.value);
+      authHint.hidden = !needsCredential;
+      authHint.querySelector('span').textContent = protocol.value === 'ssh' ? 'Configurează o parolă sau o cheie SSH.' : 'Acest protocol cere o parolă RouterOS.';
+      dialog.querySelector('#mk-test').disabled = needsCredential;
+      dialog.querySelector('button[type=submit]').disabled = needsCredential;
       if (protocol.value === 'rest') {
         fields.innerHTML = `<div class="grid"><label>Metodă<select name="method">${['GET','POST','PUT','PATCH','DELETE'].map(method => `<option>${method}</option>`).join('')}</select></label>
           <label>Cale după /rest<input name="path" required placeholder="/system/identity"></label></div>
@@ -334,9 +558,9 @@ async function renderMikrotik() {
     if (!active()) return;
     const parts = [];
     for (let offset = 0; offset < buffer.length; offset += 16384) parts.push(String.fromCharCode(...buffer.subarray(offset, offset + 16384)));
-    const { added, updated, skipped } = await api('POST', '/api/mikrotik/import', { file: btoa(parts.join('')) });
+    const { added, updated, skipped, passwordsAdded } = await api('POST', '/api/mikrotik/import', { file: btoa(parts.join('')) });
     if (!active()) return;
-    notify(`Adăugate ${added} · Actualizate ${updated} · Omise ${skipped}`);
+    notify(`Adăugate ${added} · Actualizate ${updated} · Omise ${skipped}${passwordsAdded ? ` · Parole completate ${passwordsAdded}` : ''}`);
     await renderMikrotik();
   });
 }
@@ -345,14 +569,47 @@ const views = {
   mikrotik: renderMikrotik,
   async vaults() { const view = document.getElementById('view'); view.replaceChildren(); await renderVaultManager(view); },
   async overview() {
+    const sequence = navSeq;
     const [hosts, clusters, approvals, audit] = await Promise.all([
       api('GET', '/api/hosts'), api('GET', '/api/clusters'), api('GET', '/api/approvals'), api('GET', '/api/audit'),
     ]);
-    const online = hosts.filter(h => h.online === true).length;
-    const unrestricted = [...hosts, ...clusters].filter(r => r.mode === 'free').length;
-    const metric = (label, value, note, warning = false) => `<div class="metric ${warning ? 'warning' : ''}"><span class="metric-label">${label}</span><strong class="metric-value">${value}</strong><span class="metric-note">${note}</span></div>`;
-    document.getElementById('view').innerHTML = `<div class="metrics">${metric('Hosturi SSH', hosts.length, `${online} confirmate online`)}${metric('Clustere Kubernetes', clusters.length, 'Configurații în vault')}${metric('Aprobări în așteptare', approvals.length, 'Decizii ale operatorului', approvals.length > 0)}${metric('Resurse în modul FREE', unrestricted, 'Execuție fără aprobare', unrestricted > 0)}</div><div class="overview-grid"><div class="card"><div class="section-title"><h3>Activitate recentă</h3><button data-overview="audit">Vezi jurnalul →</button></div>${audit.slice(0, 7).map(r => `<div class="activity"><span class="activity-mark ${r.outcome === 'ok' ? '' : 'bad'}" aria-hidden="true"></span><div><strong>${esc(r.action)} · ${esc(r.host)}</strong><p>${esc(r.outcome)} · ${esc(r.userId || r.client)}<br>${esc(String(r.ts).replace('T', ' ').slice(0, 19))}</p></div></div>`).join('') || '<div class="empty-state">Evenimentele de administrare și execuție vor apărea aici.</div>'}</div><div><div class="card"><div class="section-title"><h3>Controale de acces</h3><span class="tag ok">Active</span></div><div class="security-item"><strong>Identitate individuală</strong><span>OAuth și MFA pentru fiecare cont.</span></div><div class="security-item"><strong>Acces explicit</strong><span>Hosturile și clusterele necesită permisiuni atribuite.</span></div><div class="security-item"><strong>Politici de execuție</strong><span>read-only, approval sau free, în funcție de resursă.</span></div><p><a href="/identity/">Gestionează conturile și permisiunile →</a></p></div><div class="card"><h3>Coada operatorului</h3><p class="mut">${approvals.length ? `${approvals.length} cereri așteaptă examinarea comenzii și a destinației.` : 'Nu există cereri de aprobare în așteptare.'}</p><button class="b ${approvals.length ? 'p' : ''}" data-overview="approvals">Deschide aprobările →</button></div></div></div>`;
-    document.querySelectorAll('[data-overview]').forEach(b => b.onclick = () => switchTab(b.dataset.overview));
+    if (sequence !== navSeq) return;
+    const online = hosts.filter(host => host.online === true).length;
+    const checked = hosts.filter(host => typeof host.online === 'boolean').length;
+    const unrestricted = [...hosts, ...clusters].filter(resource => resource.mode === 'free').length;
+    const metric = (id, symbol, label, value, note, warning = false) => `<button type="button" class="metric workspace-metric${warning ? ' warning' : ''}" data-overview="${id}">
+      <span class="workspace-metric-symbol" aria-hidden="true">${symbol}</span><span class="metric-label">${label}</span>
+      <strong class="metric-value">${value}</strong><span class="metric-note">${note}</span></button>`;
+    const recent = audit.slice(0, 6);
+    const date = new Intl.DateTimeFormat('ro-RO', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const view = document.getElementById('view');
+    view.innerHTML = `<div class="metrics workspace-metrics">
+      ${metric('hosts', '⌘', 'Hosturi SSH', hosts.length, checked ? `${online} din ${checked} verificate sunt online` : 'Fără verificări recente')}
+      ${metric('k8s', '⬡', 'Clustere Kubernetes', clusters.length, 'Configurate în vault')}
+      ${metric('approvals', '◇', 'Aprobări în așteptare', approvals.length, approvals.length ? 'Necesită o decizie' : 'Coada este goală', approvals.length > 0)}
+      ${metric('hosts', '⚑', 'Execuție fără aprobare', unrestricted, 'Hosturi și clustere în modul FREE', unrestricted > 0)}
+    </div>
+    <div class="overview-grid workspace-overview">
+      <section class="workspace-section"><div class="workspace-section-header"><h2>Activitate recentă</h2><button type="button" class="text-action" data-overview="audit">Deschide jurnalul →</button></div>
+        ${recent.length ? `<ul class="workspace-activity">${recent.map(row => {
+          const occurred = Date.parse(row.ts);
+          const success = row.outcome === 'ok' || /^[23]\d\d$/.test(row.outcome);
+          const outcome = success ? 'Reușit' : row.outcome === 'timeout' ? 'Expirat' : row.outcome?.startsWith('blocked') ? 'Blocat' : row.outcome === 'denied' ? 'Respins' : row.outcome;
+          const actor = row.userId === identityUser?.id ? identityUser.name : row.userId || row.client;
+          return `<li><div><strong>${esc(row.host === '-' ? row.action : row.host)}</strong>
+            <span>${esc(row.host === '-' ? actor : row.action)}</span></div>
+            <div class="workspace-activity-meta"><span class="workspace-outcome" data-success="${success}">${esc(outcome)}</span>
+            <time>${Number.isFinite(occurred) ? esc(date.format(occurred)) : ''}</time></div></li>`;
+        }).join('')}</ul>` : '<div class="workspace-empty"><strong>Nicio activitate recentă</strong><p>Aici apar operațiile din vault și apelurile MCP.</p></div>'}
+      </section>
+      <section class="workspace-section"><div class="workspace-section-header"><h2>Acțiuni rapide</h2></div>
+        <div class="workspace-shortcuts">
+          <button type="button" data-overview="hosts"><strong>Hosturi SSH</strong><span>Adaugă sau verifică o conexiune SSH</span></button>
+          <button type="button" data-overview="mikrotik"><strong>Echipamente MikroTik</strong><span>Conectează RouterOS sau importă din WinBox</span></button>
+          <button type="button" data-overview="clients"><strong>Conectează un client AI</strong><span>Configurare MCP pentru Claude și Codex</span></button>
+        </div></section>
+    </div>`;
+    view.querySelectorAll('[data-overview]').forEach(button => { button.onclick = () => switchTab(button.dataset.overview); });
   },
   async hosts() {
     const dot = (h) => `<span data-dot="${esc(h.id)}">${h.online === undefined ? "" : h.online ? '<span class="ok" title="accesibil">●</span>' : `<b class="bad" title="${esc(h.offlineReason || "")}">●</b>`}</span>`;
@@ -990,12 +1247,16 @@ const views = {
       <div>${hosts.map(h => `<label><input type="checkbox" class="automation-host" value="${esc(h.id)}" ${selected.has(h.id) ? 'checked' : ''}> ${esc(h.name)} (${esc(h.hostname)})</label>`).join('') || '<p>Adaugă mai întâi un host în vaultul principal.</p>'}</div><p><button class="b p" id="automation-save">Activează / actualizează</button> <button class="b d" id="automation-revoke">Revocă accesul automat</button></p></div>
       <div class="card"><h3>Date locale</h3><p>Folderul bazei de date: <code>${esc(storage.dataDir)}</code></p>
       <p class="mut">Vault-ul criptat, istoricul și componentele locale se păstrează aici. Folosește același folder când reinstalezi aplicația. După repornire, deblochează vault-ul cu parola master.</p></div>
-      <div class="card"><h3>Schimbă parola master</h3><label>Parola veche</label><input id="p-old" type="password">
-      <label>Parola nouă (min. 12)</label><input id="p-new" type="password"><p><button class="b" id="p-save">Schimbă</button></p></div>`;
+      <div class="card"><h3>Parola master</h3><button class="b" id="p-save" type="button">Schimbă parola master</button></div>`;
     document.getElementById("s-save").onclick = act(async () => { await api("PUT", "/api/settings", { autoLockMinutes: val("s-lock"), maxOutputBytes: val("s-out"), approvalTimeoutSec: val("s-ap") }); notify("Salvat"); });
     document.getElementById('automation-save').onclick = act(async () => { const hostIds = [...document.querySelectorAll('.automation-host:checked')].map(x => x.value); if (!hostIds.length) throw new Error('Selectează cel puțin un host.'); if (!await confirmAction('Permiți AI-ului acces SSH fără restricții la hosturile selectate?')) return; await api('PUT', '/api/automation-vault', { hostIds }); await views.settings(); notify('Vaultul de automatizare a fost actualizat.'); });
     document.getElementById('automation-revoke').onclick = act(async () => { if (!await confirmAction('Revoci accesul automat la toate hosturile?')) return; await api('DELETE', '/api/automation-vault'); await views.settings(); notify('Accesul automat a fost revocat.'); });
-    document.getElementById("p-save").onclick = act(async () => { await api("POST", "/api/password", { old: val("p-old"), new: val("p-new") }); document.getElementById("p-old").value = ""; document.getElementById("p-new").value = ""; notify("Parola a fost schimbată"); });
+    document.getElementById("p-save").onclick = () => vaultForm('Schimbă parola master',
+      masterInput('old', 'Parola master actuală') + masterInput('new', 'Parolă master nouă', true),
+      'Salvează parola', async (fields, dialog) => {
+        await api('POST', '/api/password', { old: fields.get('old'), new: fields.get('new') });
+        dialog.close(); notify('Parola master a fost schimbată.');
+      });
   },
 };
 

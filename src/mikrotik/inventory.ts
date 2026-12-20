@@ -100,21 +100,26 @@ export function deleteRouter(vault: Vault, id: string) {
   save(vault, routers(vault.d).filter(item => item.id !== id), id);
 }
 
-export type ImportedRouter = Pick<Router, "hostname" | "user" | "name" | "group" | "note" | "winboxPort">;
+export type ImportedRouter = Pick<Router, "hostname" | "user" | "name" | "group" | "note" | "winboxPort" | "password">;
 
 export function mergeWinbox(vault: Vault, imported: ImportedRouter[]) {
   const items = new Map(routers(vault.d).map(item => [key(item), item]));
-  let added = 0, updated = 0;
+  let added = 0, updated = 0, passwordsAdded = 0;
   for (const [identity, entry] of new Map(imported.map(item => [key(item), item]))) {
     const old = items.get(identity);
     if (old) {
       updated++;
-      items.set(identity, { ...old, ...entry, name: entry.name !== entry.hostname ? entry.name : old.name, group: entry.group ?? old.group, note: entry.note ?? old.note });
+      if (entry.password !== undefined && old.password === undefined) passwordsAdded++;
+      items.set(identity, {
+        ...old, ...entry, password: old.password ?? entry.password,
+        name: entry.name !== entry.hostname ? entry.name : old.name, group: entry.group ?? old.group, note: entry.note ?? old.note,
+      });
     } else {
       added++;
+      if (entry.password !== undefined) passwordsAdded++;
       items.set(identity, { ...entry, id: randomUUID(), preferred: "ssh", ports: {} });
     }
   }
   if (added || updated) save(vault, [...items.values()]);
-  return { added, updated };
+  return { added, updated, passwordsAdded };
 }
