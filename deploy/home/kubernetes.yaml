@@ -39,7 +39,7 @@ spec:
       labels:
         app: mcp-ssh
       annotations:
-        mcp-ssh.pcro.eu/image: harbor.pcro.eu/apps/mcp-ssh@sha256:4a52ac0682877b41cd5d723a3fb6c3e3f5eef9f464076859d2e45ef28238d30a
+        mcp-ssh.pcro.eu/image: harbor.pcro.eu/apps/mcp-ssh@sha256:61f11522429ec8f096a6d69557faee7c87b2466a6e315b25847048b94b9f483f
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 20
@@ -53,7 +53,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: harbor.pcro.eu/apps/mcp-ssh@sha256:4a52ac0682877b41cd5d723a3fb6c3e3f5eef9f464076859d2e45ef28238d30a
+          image: harbor.pcro.eu/apps/mcp-ssh@sha256:61f11522429ec8f096a6d69557faee7c87b2466a6e315b25847048b94b9f483f
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
