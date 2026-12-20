@@ -18,6 +18,7 @@ Acest ghid detaliază fiecare funcționalitate, ecran, flux de lucru și opțiun
 11. [Jurnalul de Audit](#11-jurnalul-de-audit)
 12. [Setări Globale & Schimbarea Parolei Master](#12-setări-globale)
 13. [Depanare & Întrebări Frecvente (FAQ)](#13-depanare--faq)
+14. [Echipamente MikroTik](#echipamente-mikrotik)
 
 ---
 
@@ -122,6 +123,23 @@ Fiecare host are un nivel de autonomie acordat AI-ului:
 - **Butonul "Test"**: verifică instant conexiunea SSH completă (handshake, autentificare, rulare comandă simplă `uptime`).
 
 ---
+
+## Echipamente MikroTik
+
+În secțiunea **MikroTik** din vault poți adăuga sau edita un echipament și îi poți testa conexiunea citind identitatea RouterOS. Serverul aplicației trebuie să poată ajunge la IP-ul sau numele DNS al routerului. Porturile pot fi configurate separat pentru fiecare protocol.
+
+| Protocol | Port implicit | Autentificare |
+|---|---:|---|
+| SSH | 22 | Parolă sau cheie din vault |
+| API | 8728 | Parolă prin autentificarea RouterOS 6.43+ |
+| API-SSL | 8729 | Parolă prin TLS cu certificat verificat |
+| REST | 443 | Parolă prin HTTPS pe RouterOS 7. HTTP pe portul 80 se poate selecta separat |
+
+Pentru API-SSL și REST HTTPS poți salva un certificat CA în format PEM per echipament. Numele sau IP-ul trebuie să corespundă certificatului. În **Conectare**, operatorul poate executa comenzi CLI, comenzi API cu argumente pe linii separate sau cereri REST. Pentru REST introdu calea relativă la `/rest`, de exemplu `/system/identity`. Parametrii URL se introduc ca obiect JSON cu valori text. Corpul JSON acceptă și numere, valori booleene sau liste de text pentru câmpuri precum `.proplist` și `.query`. [API RouterOS](https://manual.mikrotik.com/docs/developer-guides/api/) · [REST API RouterOS](https://help.mikrotik.com/docs/spaces/ROS/pages/47579162/REST%2BAPI)
+
+**Import WinBox** acceptă listele de adrese neprotejate `.wbx` și `.cdb`. Reimportul actualizează intrarea cu aceeași adresă normalizată și același utilizator. ID-ul, parola din vault și setările protocoalelor se păstrează. Listele importă adresa, utilizatorul, grupul și notițele disponibile. Configurează parola după import. Intrările care conțin doar adresa MAC sunt omise, deoarece protocoalele disponibile folosesc IP sau DNS. [WinBox](https://help.mikrotik.com/docs/spaces/ROS/pages/328129/WinBox)
+
+Pentru a expune date unui client MCP, bifează permisiunea de citire la editarea echipamentului. În vaultul activ deblocat, `list_mikrotik_devices` listează echipamentele activate, iar `inspect_mikrotik_device` citește identitatea, resursele sau interfețele prin protocolul ales. Rezultatele operațiilor apar în interfața care le-a cerut. Jurnalul înregistrează protocolul și starea operației fără parolă sau argumente.
 
 ## 5. Gestionarea Clusterelor Kubernetes
 

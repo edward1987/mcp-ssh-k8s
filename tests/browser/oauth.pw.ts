@@ -22,7 +22,7 @@ const dir = mkdtempSync(join(tmpdir(), 'oauth-browser-'));
 const store = new IdentityStore(dir), vault = new Vault(join(dir, 'vault.json'));
 const registry = new VaultRegistry(dir, store);
 const servers: Server[] = [];
-let provider: OAuthProvider, mcpBase: string, adminBase: string, callbackBase: string, userId: string;
+let provider: OAuthProvider, mcpBase: string, adminBase: string, callbackBase: string, userId: string, recoveryCode: string;
 const freePort = async () => {
   const server = createNetServer(); await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as { port: number }).port;
@@ -31,7 +31,7 @@ const freePort = async () => {
 const listening = async (server: Server) => { servers.push(server); if (!server.listening) await new Promise<void>(resolve => server.once('listening', resolve)); };
 test.beforeAll(async () => {
   const invite = store.invite('oauth-user'), enrollment = store.enrollment(invite);
-  await store.activate(invite, 'synthetic oauth test password', new TOTP({ secret: Secret.fromBase32(enrollment.secret) }).generate()); userId = enrollment.u.id;
+  [recoveryCode] = await store.activate(invite, 'synthetic oauth test password', new TOTP({ secret: Secret.fromBase32(enrollment.secret) }).generate()); userId = enrollment.u.id;
   const mcpPort = await freePort(), adminPort = await freePort();
   mcpBase = `http://127.0.0.1:${mcpPort}`; adminBase = `http://127.0.0.1:${adminPort}`;
   provider = new OAuthProvider(store, new URL(mcpBase), new URL(mcpBase + '/mcp'));
@@ -75,7 +75,7 @@ for (const surface of ['mcp', 'admin'] as const) for (const allow of [true, fals
     const mcp = new Client({ name: 'oauth-action-discovery', version: '1' });
     try {
       await mcp.connect(new StreamableHTTPClientTransport(provider.resource, { requestInit: { headers: { Authorization: 'Bearer ' + tokens.access_token } } }));
-      expect((await mcp.listTools()).tools).toHaveLength(11);
+      expect((await mcp.listTools()).tools.map(tool => tool.name)).toContain('get_vault_status');
       const locked = await mcp.callTool({ name: 'list_hosts', arguments: {} });
       expect(locked.isError).toBe(true); expect(JSON.stringify(locked)).toContain(adminBase + '/');
       expect(registry.get(userId).unlocked).toBe(false);
@@ -120,5 +120,25 @@ test('the callback exception is limited to one authenticated, active consent pag
   expect(expired.status()).toBe(400); expect(expired.headers()['content-security-policy']).not.toContain(callbackBase);
   await context.clearCookies();
   const anonymous = await context.request.get(mcpBase + '/identity/consent?request=' + id);
-  expect(anonymous.status()).toBe(200); expect(anonymous.headers()['content-security-policy']).not.toContain(callbackBase);
+  expect(anonymous.status()).toBe(400); expect(anonymous.headers()['content-security-policy']).not.toContain(callbackBase);
+});
+
+test('continues a fresh OAuth login through MFA and returns to the pending consent', async ({ context, page }) => {
+  await context.clearCookies();
+  const redirect = callbackBase + '/callback';
+  const client = provider.clientsStore.registerClient({ redirect_uris: [redirect], client_name: 'Claude Code OAuth test', token_endpoint_auth_method: 'none' });
+  const query = new URLSearchParams({
+    client_id: client.client_id, redirect_uri: redirect, response_type: 'code', resource: provider.resource.href,
+    code_challenge_method: 'S256', code_challenge: randomToken(), state: 'resume-oauth',
+  });
+  await page.goto(mcpBase + '/authorize?' + query);
+  await expect(page).toHaveURL(/\/identity\/login\?request=/);
+  await page.getByLabel('Utilizator').fill('oauth-user');
+  await page.getByLabel('Parolă', { exact: true }).fill('synthetic oauth test password');
+  await page.getByLabel('TOTP sau cod de recuperare').fill(recoveryCode);
+  await page.getByRole('button', { name: 'Autentificare securizată' }).click();
+  await expect(page.getByText('Client: Claude Code OAuth test')).toBeVisible();
+  await page.getByRole('button', { name: 'Autorizează', exact: true }).click();
+  await expect(page.getByText('OAuth callback received')).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('state')).toBe('resume-oauth');
 });

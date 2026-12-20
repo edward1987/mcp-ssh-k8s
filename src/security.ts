@@ -44,6 +44,8 @@ export async function runHostSecurityAudit(
     throw new Error(`host "${host.name}" is offline (use list_hosts or get_security_checklist for status)`);
   }
 
+  const auditBase = { client, host: host.name, resourceId: host.id, resourceType: 'host' as const, group: host.group, vaultId: identityContext.getStore()?.vaultId, mode: host.mode, source: identityContext.getStore()?.operator ? 'operator' as const : 'ai' as const, action: 'security_check' };
+
   // Operator in UI is trusted; MCP client must adhere to host mode
   if (!identityContext.getStore()?.operator && host.mode === "approval") {
     const d = await approvals.request(
@@ -55,7 +57,7 @@ export async function runHostSecurityAudit(
       vault.d.settings.approvalTimeoutSec,
     );
     if (d !== "approved") {
-      audit.log({ client, host: host.name, action: "security_audit", command: "security-audit", mode: host.mode, outcome: d });
+      audit.log({ ...auditBase, action: "security_audit", command: "security-audit", executed: false, outcome: d });
       throw new Error(d === "denied" ? "Security check denied by operator." : "Timed out waiting for operator approval.");
     }
   }
@@ -63,15 +65,18 @@ export async function runHostSecurityAudit(
   const checks: SecurityAuditResult["checks"] = [];
   const warnings: string[] = [];
   const exec = async (cmd: string): Promise<string> => {
+    const started = Date.now();
     try {
       requireAccess(ctx, "host", host.id);
       const res = await runSsh(vault, host, cmd, 15);
+      audit.log({ ...auditBase, command: cmd, executed: true, exitCode: res.exitCode, outcome: res.timedOut ? 'timeout' : res.exitCode ? 'error' : 'ok', ms: Date.now() - started });
       // grep exit 1 means no matching entries, rather than an execution failure.
       const noMatches = cmd === "grep -i failed /var/log/auth.log" && res.exitCode === 1 && !res.stderr && !res.stdout;
       const ok = (res.exitCode === 0 || noMatches) && !res.timedOut && !res.truncated && !/permission denied|operation not permitted|not seeing messages from other users|insufficient permissions/i.test(res.stderr + res.stdout);
       checks.push({ command: cmd, ok, exitCode: res.exitCode, ...(ok ? {} : { error: res.timedOut ? "timeout" : res.truncated ? "output truncated" : `exit ${res.exitCode}; output may be unavailable or incomplete` }) });
       return formatResult(res).trim();
     } catch (e) {
+      audit.log({ ...auditBase, command: cmd, executed: true, outcome: 'error: ' + (e as Error).message, ms: Date.now() - started });
       checks.push({ command: cmd, ok: false, exitCode: null, error: (e as Error).message });
       return `[error executing "${cmd}": ${(e as Error).message}]`;
     }
@@ -187,7 +192,7 @@ export async function runHostSecurityAudit(
     client,
     host: host.name,
     action: "security_audit",
-    command: focus ? `security-audit (${focus})` : "security-audit",
+    vaultId: auditBase.vaultId, source: auditBase.source,
     mode: host.mode,
     outcome: status === "ok" ? "ok" : `warn (${warnings.length} alerts)`,
   });

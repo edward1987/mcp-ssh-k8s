@@ -1,5 +1,6 @@
 import { protectCredentials } from "../auth/files.js";
 import { createServer, type Server } from 'node:http';
+import { once } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -41,7 +42,7 @@ export class BridgeOAuth implements OAuthClientProvider {
       res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.end('Authenticated. You can close this page.');
       accept(u.searchParams.get('code')!); this.nonce = '';
     });
-    await new Promise<void>(resolve => this.callback!.listen(0, '127.0.0.1', resolve));
+    await once(this.callback.listen(0, '127.0.0.1'), 'listening');
     this.redirect = `http://127.0.0.1:${(this.callback.address() as { port: number }).port}/callback`;
   }
   redirectToAuthorization(url: URL) { console.error('Open this URL in your browser to sign in:\n' + url.href); }

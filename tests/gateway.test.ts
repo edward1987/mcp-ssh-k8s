@@ -1,15 +1,31 @@
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { gatewayHandler } from '../src/gateway.js';
 
 const servers: Server[] = [];
 const listen = async (server: Server) => { servers.push(server); await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); return (server.address() as AddressInfo).port; };
 afterEach(async () => { for (const server of servers.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } });
-const call = (port: number, path: string, headers: Record<string, string> = {}) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+const call = (port: number, path: string, headers: Record<string, string> = {}) => new Promise<{ status: number; body: string; requestId: string | undefined }>((resolve, reject) => {
   const req = request({ hostname: '127.0.0.1', port, path, headers: { Host: 'mcp.example.com', ...headers } }, res => {
-    let body = ''; res.on('data', chunk => body += chunk); res.on('end', () => resolve({ status: res.statusCode!, body }));
+    let body = ''; res.on('data', chunk => body += chunk); res.on('end', () => resolve({ status: res.statusCode!, body, requestId: String(res.headers['x-request-id'] ?? '') || undefined }));
   }); req.on('error', reject); req.end();
+});
+
+it('reports a backend connection failure under the ID returned to the caller', async () => {
+  const backend = await listen(createServer(req => req.socket.destroy()));
+  const port = await listen(createServer(gatewayHandler('https://mcp.example.com', backend, backend)));
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const response = await call(port, '/mcp?secret=private-test-value', { 'X-Request-Id': 'private-test-value' });
+    expect(response.status).toBe(502);
+    expect(response.requestId).toBeTruthy();
+    const [line] = log.mock.calls[0];
+    expect(JSON.parse(line)).toMatchObject({
+      component: 'gateway', event: 'upstream_request_failed', request_id: response.requestId, backend: 'mcp', error_code: 'ECONNRESET',
+    });
+    expect(line).not.toContain('private-test-value');
+  } finally { log.mockRestore(); }
 });
 
 it('routes UI/OAuth/MCP and strips spoofed proxy headers without losing Authorization or cookies', async () => {

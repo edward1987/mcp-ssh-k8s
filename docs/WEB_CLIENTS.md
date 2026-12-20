@@ -1,8 +1,42 @@
-# Gemini si Claude
+# Conectarea clienților MCP
+
+## Conexiune directă și tunel
+
+Serverul oferă Streamable HTTP la `/mcp`, cu OAuth și MFA per cont. În **Clienți AI**, fiecare utilizator alege connectorul Claude prin HTTPS, Claude Code prin HTTP direct sau bridge-ul local Claude Desktop. În instalarea home, `https://mcps.pcro.eu/mcp` este publicat direct prin Traefik. Pentru alte instalări, folosește un ingress sau reverse proxy TLS conform [ghidului de deploy](DEPLOYMENT.md), ori publică endpointul prin Cloudflare Tunnel. Alegerea rutei publice aparține administratorului instanței. Fiecare client folosește URL-ul canonic afișat în aplicație.
+
+Pentru connectorul Claude Web sau Claude Desktop, Anthropic trebuie să poată accesa URL-ul și endpointurile OAuth prin HTTPS pe portul 443. Pentru Claude Code și bridge-ul local este suficient ca dispozitivul utilizatorului să poată ajunge la URL, inclusiv prin VPN. [Cerințele oficiale Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+
+## Claude Web și Claude Desktop prin connector
+
+1. În **Connectors → Add custom connector**, introdu URL-ul complet, inclusiv `/mcp`.
+2. Selectează **OAuth → Automatic registration (DCR)** pentru înregistrarea clientului OAuth.
+3. Apasă **Connect**, intră în contul MCP SSH și confirmă MFA și consimțământul. Dacă o unealtă cere deblocarea vaultului, deblochează-l din panoul MCP SSH.
+
+Cu un connector deja adăugat, fiecare membru autorizează propriul cont. În Team și Enterprise, adăugarea conectorului poate necesita permisiuni de organizație. [Ghidul Anthropic pentru connectoare](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+
+## Claude Code prin HTTP direct
+
+```sh
+claude mcp add --scope user --transport http ssh https://mcps.pcro.eu/mcp
+claude mcp login ssh
+claude mcp get ssh
+```
+
+Înlocuiește URL-ul cu cel afișat în **Clienți AI** dacă folosești altă instanță. `Needs authentication` arată că legătura inițială a ajuns la OAuth. Pe un sistem fără browser, rulează `claude mcp login ssh --no-browser`. Dintr-o sesiune Claude Code poți porni autentificarea din meniul `/mcp`. [Documentația Claude Code](https://code.claude.com/docs/en/mcp)
+
+## Claude Desktop prin bridge local
+
+Instalează aplicația sau bridge-ul pe calculatorul cu Claude Desktop. În **Clienți AI → Claude Desktop – bridge local**, completează căile locale către Node.js și `dist/mcp/stdio.js`. Adaugă configurația generată în **Settings → Developer → Edit Config** și repornește Claude Desktop. URL-ul de autentificare apare în logul MCP al bridge-ului. [Configurarea serverelor locale în Claude Desktop](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop) · [Instalarea Windows](WINDOWS_INSTALL.md)
+
+## Verificarea endpointului
+
+Pentru instalarea home, o cerere anonimă la `https://mcps.pcro.eu/mcp` trebuie să răspundă cu `401`, cu un antet `WWW-Authenticate` care publică scope-ul și URL-ul de discovery OAuth. Verifică și `/.well-known/oauth-protected-resource/mcp`. Câmpul `resource` trebuie să corespundă exact URL-ului din client. Dacă funcționează local, dar connectorul Claude eșuează, verifică dacă ingressul permite accesul din infrastructura Anthropic. [Specificația de autorizare MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+
+## Cloudflare Tunnel pentru Gemini și Claude
 
 In **Administrare instanta** (`/identity/admin`) exista sectiunea **Gemini Web si Claude Web**, disponibila administratorilor chiar cu vaulturile personale blocate.
 
-## Configurare automata Cloudflare
+### Configurare automata Cloudflare
 
 In admin foloseste sectiunea **Configurare automata Cloudflare**:
 
@@ -18,7 +52,7 @@ Credentialul API si tokenul de rulare sunt stocate separat, criptat. Erorile API
 
 Linkul de creare a tokenului precompleteaza formularul, iar confirmarea crearii ramane in contul Cloudflare, conform [documentatiei pentru template URLs](https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/). Automatizarea foloseste [API-ul oficial pentru creare tunel, ingress si DNS](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel-api/).
 
-## Configurare manuala cu un tunel existent
+### Configurare manuala cu un tunel existent
 
 1. Creeaza un tunel Cloudflared administrat din Cloudflare Zero Trust. Foloseste un hostname stabil din domeniul tau, de exemplu `mcp.example.com`.
 2. Configureaza public hostname pentru service `HTTP`, URL `127.0.0.1:7778` (sau portul MCP ales). Cloudflared este instalat in mediul aplicatiei; intr-un container sau pod, loopback indica acelasi container/pod. Pastreaza hostname-ul HTTP public sau seteaza HTTP Host Header la hostname-ul public configurat. Nu directiona ruta spre portul admin `7777`.
@@ -33,12 +67,6 @@ Cele doua aplicatii folosesc acelasi transport, deci oprirea lui intrerupe acces
 
 Adauga `https://mcp.example.com/mcp` in setarile pentru aplicatii personalizate ale Gemini si autorizeaza contul propriu al acestei aplicatii. Daca optiunea nu este disponibila contului tau, foloseste [Gemini Apps Developer Mode](https://gemini.google.com/devmode): **Create new**, apoi **MCP Server URL**, conform [instructiunilor Google](https://developers.google.com/connected-apps/mcp/dev-mode/usage). Disponibilitatea interfetei depinde de cont si de rollout-ul Google. Transportul instalat aici este Cloudflare; nu se presupune existenta unui runtime oficial de tunel Gemini.
 
-## Claude Web
+## Gemini CLI
 
-In Claude: **Settings → Connectors → Add custom connector**, introdu `https://mcp.example.com/mcp`, apoi autorizeaza accesul prin OAuth. Vezi [documentatia Anthropic](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
-
-[Claude Remote Control](https://code.claude.com/docs/en/remote-control) conecteaza o sesiune Claude Code locala la interfata web/mobile prin conexiuni outbound. Este o functie diferita de conectarea unui server MCP la chatul Claude; nu este necesara pentru acest flux.
-
-## Gemini CLI si Claude Code
-
-Configuratiile OAuth pentru Gemini CLI, Claude Code, Claude Desktop si Codex sunt disponibile in **Clienti AI**, precum si in admin pentru clientii Gemini/Claude. Clientii CLI ruleaza pe masina utilizatorului si nu necesita instalarea lor pe serverul MCP. Gemini CLI foloseste `mcpServers.ssh.httpUrl` in `~/.gemini/settings.json`, apoi `/mcp auth ssh`. Claude Code foloseste `claude mcp add --scope user --transport http ssh URL`, apoi `claude mcp login ssh`. Fiecare utilizator autorizeaza accesul cu identitatea sa; instalarea transportului nu acorda acces implicit la vaulturi.
+Configurarea din **Clienți AI** folosește `mcpServers.ssh.httpUrl` în `~/.gemini/settings.json`, apoi `/mcp auth ssh`. Fiecare utilizator autorizează accesul cu identitatea sa.

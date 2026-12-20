@@ -20,6 +20,7 @@ import { Vault } from "./vault/store.js";
 import { IntegrityMonitor } from './integrity.js';
 import { INTEGRITY_EXIT_CODE, incidentPath, recordIntegrityIncident } from '../scripts/integrity.mjs';
 import { stopKubectlExecutions } from './k8s/kubectl.js';
+import { AutomationVaults } from './vault/automation.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 if (existsSync(incidentPath(root))) { console.error('An integrity incident is recorded. Startup blocked until operator recovery.'); process.exit(INTEGRITY_EXIT_CODE); }
@@ -34,6 +35,7 @@ const identities = new IdentityStore(dataDir);
 const tls = new CloudflareTls(identities);
 const registry = new VaultRegistry(dataDir, identities);
 const ctx = {
+  automation: new AutomationVaults(dataDir, identities),
   tls,
   registry,
   shares: new ShareBroker(identities, registry),
@@ -44,7 +46,7 @@ const ctx = {
   integrity: new IntegrityMonitor(root, () => {
     console.error('CRITICAL: application integrity changed. Stopping immediately (exit 78). Do not enter passwords.');
     try { recordIntegrityIncident(root, 'runtime-file-change-or-verification-failure'); } catch { console.error('Could not persist integrity incident.'); }
-    try { stopKubectlExecutions(); registry.lockAll(); } finally { process.exit(INTEGRITY_EXIT_CODE); }
+    try { stopKubectlExecutions(); ctx.automation.lockAll(); registry.lockAll(); } finally { process.exit(INTEGRITY_EXIT_CODE); }
   }),
 
 };
@@ -55,7 +57,8 @@ const { mcpPort, adminPort } = config;
 const privateTls = tls.status();
 const publicOrigin = identities.get<{ origin: string }>('runtime', 'web-tunnel')?.origin;
 const authUrl = process.env.AUTH_URL ?? publicOrigin ?? privateTls.url ?? `http://127.0.0.1:${mcpPort}`;
-const oauth = new OAuthProvider(ctx.identities, canonicalUrl(authUrl), canonicalUrl(process.env.MCP_PUBLIC_URL ?? (publicOrigin ? new URL('/mcp', authUrl).href : `http://127.0.0.1:${mcpPort}/mcp`)));
+const issuer = canonicalUrl(authUrl);
+const oauth = new OAuthProvider(ctx.identities, issuer, canonicalUrl(process.env.MCP_PUBLIC_URL ?? new URL('/mcp', issuer).href));
 const tunnel = new TunnelManager(vault, dataDir, mcpPort, identities, oauth.issuer.origin);
 const webTunnel = new WebTunnelManager(identities, dataDir, oauth.issuer.origin, mcpPort, oauth.resource.href, origin => oauth.setPublicOrigin(origin));
 
@@ -77,6 +80,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const)
     ctx.integrity.stop();
     clearInterval(renewal);
     ctx.approvals.denyAll();
+    ctx.automation.lockAll();
     registry.lockAll();
     tunnel.stop();
     webTunnel.stop();

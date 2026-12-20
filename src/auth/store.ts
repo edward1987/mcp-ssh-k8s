@@ -9,7 +9,10 @@ import { sha256 } from '../vault/store.js';
 
 export const randomToken = () => randomBytes(32).toString('base64url');
 export interface User { id: string; name: string; role: 'administrator' | 'member'; disabled: boolean; password?: string; salt?: string; secret?: string; recovery: string[]; counter: number }
-export interface Principal { userId: string; clientId: string; token?: string; sessionId?: string; operator?: boolean }
+export class UnauthorizedIdentityError extends Error {
+  constructor() { super('unauthorized'); }
+}
+export interface Principal { userId: string; clientId: string; token?: string; sessionId?: string; operator?: boolean; vaultId?: string; vaultGeneration?: number }
 export interface Grant { id: string; subject: string; kind: 'user' | 'group'; resource: string; type: 'host' | 'cluster' }
 export class IdentityStore {
   onRevokeUser?: (id: string) => void;
@@ -35,7 +38,7 @@ export class IdentityStore {
   del(kind: string, id: string) { this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind, id); }
   seal(s: string) { return JSON.stringify(encrypt(this.key, newKdf(), s)); }
   open(s: string) { return decrypt(this.key, JSON.parse(s)); }
-  user(id: string) { const u = this.get<User>('user', id); if (!u || u.disabled || !u.password || !u.secret) throw new Error('unauthorized'); return u; }
+  user(id: string) { const u = this.get<User>('user', id); if (!u || u.disabled || !u.password || !u.secret) throw new UnauthorizedIdentityError(); return u; }
   invite(name: string, role: User['role'] = 'member', id: string = randomUUID()) {
     if (!name.trim() || name.length > 100 || this.all<User>('user').some(u => u.name.toLowerCase() === name.toLowerCase() && u.id !== id)) throw new Error('Invalid or duplicate username');
     this.revokeUser(id);

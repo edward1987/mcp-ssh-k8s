@@ -10,7 +10,8 @@ export function canAccess(ctx: Ctx, type: Grant['type'], id: string) {
     if (!p) return false;
     try {
       if (p.sessionId) { const s = ctx.identities.get<any>("session", p.sessionId); if (!s || s.expires <= Date.now() || s.idle <= Date.now()) return false; }
-      const v = ctx.registry.get(p.userId);
+      ctx.identities.user(p.userId);
+      const v = ctx.registry.current();
       if (!v.unlocked) return false;
       if (p.token) { const t = ctx.identities.get<any>("access", (awaitHash(p.token))); if (!t || t.expires < Date.now() || t.userId !== p.userId) return false; }
       return (type === "host" ? v.d.hosts : v.d.clusters).some(r => r.id === id);

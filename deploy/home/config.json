@@ -1,0 +1,15 @@
+{
+  "kubeconfig": "D:/apps/local.yaml",
+  "context": "local",
+  "namespace": "mcp-ssh",
+  "domain": "mcps.pcro.eu",
+  "dnsZone": "pcro.eu",
+  "dnsTarget": "188.26.7.110",
+  "clusterIssuer": "letsencrypt-cloudflare",
+  "ingressClass": "traefik",
+  "ingressNamespace": "traefik",
+  "externalDnsNamespace": "external-dns",
+  "imageRepository": "harbor.pcro.eu/apps/mcp-ssh",
+  "storageClass": "longhorn",
+  "storageSize": "5Gi"
+}

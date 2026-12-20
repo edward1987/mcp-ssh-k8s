@@ -8,17 +8,17 @@ import type { Ctx } from '../service.js';
 import { runCommand, runKube } from '../service.js';
 
 export interface Share {
-  id: string; owner: string; recipient: string; type: 'host' | 'cluster'; resource: string; alias: string;
+  id: string; owner: string; vaultId?: string; recipient: string; type: 'host' | 'cluster'; resource: string; alias: string;
   policy: 'limited' | 'approval' | 'unrestricted'; operations: { id: string; name: string; command: string }[];
   approvers: string[]; expires: number; revoked: boolean;
 }
 type Secret = { id: string; key: string; payload: VaultFile };
 export class ShareBroker {
   onRevoke?: (id: string) => void;
-  constructor(readonly store: IdentityStore, readonly registry: VaultRegistry) { registry.onSave = (owner, data) => this.sync(owner, data); }
-  private resourceId(s: Share) { return `${s.owner}:${s.type}:${s.resource}`; }
-  sync(owner: string, data: VaultData) {
-    for (const s of this.store.all<Share>('share').filter(s => s.owner === owner && !s.revoked)) {
+  constructor(readonly store: IdentityStore, readonly registry: VaultRegistry) { registry.onSave = (owner, data, vaultId) => this.sync(owner, data, vaultId); }
+  private resourceId(s: Share) { return s.vaultId ? `${s.owner}:${s.vaultId}:${s.type}:${s.resource}` : `${s.owner}:${s.type}:${s.resource}`; }
+  sync(owner: string, data: VaultData, vaultId = this.registry.id(owner)) {
+    for (const s of this.store.all<Share>('share').filter(s => s.owner === owner && !s.revoked && (s.vaultId ?? this.registry.defaultId(owner)) === vaultId)) {
       const resource = (s.type === 'host' ? data.hosts : data.clusters).find(r => r.id === s.resource);
       if (!resource) { s.revoked = true; this.store.put('share', s.id, s); continue; }
       const id = this.resourceId(s), existing = this.store.get<Secret>('shared-secret', id);
@@ -36,7 +36,7 @@ export class ShareBroker {
     if (!(input.type === 'host' ? vault.d.hosts : vault.d.clusters).some(r => r.id === input.resource)) throw new Error('Resource unavailable');
     if (!Array.isArray(input.approvers) || input.approvers.includes(input.recipient)) throw new Error('Requester cannot approve');
     input.approvers.forEach(id => this.store.user(id));
-    const share = { ...input, id: Vault.newId(), owner, revoked: false };
+    const share = { ...input, id: Vault.newId(), owner, vaultId: this.registry.id(owner), revoked: false };
     this.store.put('share', share.id, share); this.sync(owner, vault.d); return share;
   }
   revoke(owner: string, id: string) { const s = this.store.get<Share>('share', id); if (!s || s.owner !== owner) throw new Error('Unavailable'); s.revoked = true; this.store.put('share', id, s); this.onRevoke?.(id); }
@@ -58,6 +58,7 @@ export class ShareBroker {
   }
   async execute(ctx: Ctx, user: string, id: string, operation: string | undefined, command: string | undefined, timeout = 60) {
     let s = this.authorized(user, id);
+    const vaultId = this.registry.id(user), started = Date.now();
     const selected = s.operations.find(o => o.id === operation);
     const actual = s.policy === 'limited' ? selected?.command : command;
     if (!actual?.trim() || actual.length > 10000) throw new Error('Operation unavailable');
@@ -65,11 +66,13 @@ export class ShareBroker {
     const key = Buffer.from(this.store.open(secret.key), 'base64'); let data: VaultData;
     try { data = JSON.parse(decrypt(key, secret.payload)); } finally { key.fill(0); }
     const resource = (s.type === 'host' ? data.hosts : data.clusters)[0];
+    const auditBase = { client: identityContext.getStore()?.clientId ?? 'web', userId: user, vaultId, host: s.alias, resourceId: s.id, resourceType: s.type, action: 'shared-operation', command: s.policy === 'limited' ? selected!.name : actual, source: identityContext.getStore()?.operator ? 'operator' as const : 'ai' as const, mode: resource.mode };
     if (s.policy === 'approval' || resource.mode === 'approval') {
       const decision = await ctx.approvals.request({ host: s.alias, command: s.policy === 'limited' ? selected!.name : actual, client: identityContext.getStore()?.clientId ?? 'web', approvers: [s.owner, ...s.approvers], shareId: s.id }, 120);
-      if (decision !== 'approved') throw new Error('Operation not approved');
+      if (decision !== 'approved') { ctx.audit.log({ ...auditBase, executed: false, outcome: decision, ms: Date.now() - started }); throw new Error('Operation not approved'); }
     }
     const current = this.authorized(user, id);
+    if (this.registry.id(user) !== vaultId) throw new Error('Vault changed; retry');
     if (JSON.stringify(current) !== JSON.stringify(s)) throw new Error('Sharing policy changed; retry');
     // No further async work before execution: use the current synchronized connection.
     const latest = this.store.get<Secret>('shared-secret', this.resourceId(s))!;
@@ -92,8 +95,8 @@ export class ShareBroker {
     const internal: Ctx = { vault: executionVault, audit: { log: () => {}, tail: () => [] } as any, approvals: ctx.approvals };
     try {
       const result = s.type === 'host' ? await runCommand(internal, 'share', target.id, actual, timeout) : await runKube(internal, 'share', target.id, actual, undefined, timeout);
-      ctx.audit.log({ client: identityContext.getStore()?.clientId ?? 'web', userId: user, host: s.alias, action: 'shared-operation', outcome: result.timedOut ? 'timeout' : 'ok' });
+      ctx.audit.log({ ...auditBase, executed: true, outcome: result.timedOut ? 'timeout' : result.exitCode ? 'error' : 'ok', exitCode: result.exitCode, ms: Date.now() - started });
       return result;
-    } catch { throw new Error('Shared operation failed'); }
+    } catch { ctx.audit.log({ ...auditBase, executed: true, outcome: 'error', ms: Date.now() - started }); throw new Error('Shared operation failed'); }
   }
 }

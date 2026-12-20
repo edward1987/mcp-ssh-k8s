@@ -19,6 +19,8 @@
 !scripts/integrity.mjs
 !scripts/integrity.d.mts
 !scripts/render-deployment.mjs
+!scripts/home-data.mjs
+!scripts/home-deployment.mjs
 !compose.yaml
 !deploy/
 !deploy/k8s/

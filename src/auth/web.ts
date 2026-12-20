@@ -47,6 +47,12 @@ export function identityRouter(ctx: Ctx, provider: OAuthProvider, localAdmin = f
   router.get('/progress.js', (_req, res) => { res.type('js').send(readFileSync(new URL('../../web/progress.js', import.meta.url), 'utf8')); });
   const page = (res: express.Response, title: string, body: string, wide = false) => res.type('html').send(identityDocument(title, body, wide));
   const field = (name: string, label: string, type = 'text', value = '') => type === 'hidden' ? `<input type="hidden" name="${name}" value="${esc(value)}">` : `<p><label>${esc(label)} <input required name="${name}" type="${type}" value="${esc(value)}" ${name === 'otp' ? 'autocomplete="one-time-code"' : name === 'name' ? 'autocomplete="username"' : type === 'password' ? 'autocomplete="current-password"' : ''}></label></p>`;
+  const pendingRequest = (value: unknown) => {
+    if (typeof value !== 'string' || !/^[\w-]{43}$/.test(value)) return;
+    const pending = store.get<{ id: string; resource: string; expires: number; redirectUri: string; clientId: string }>('pending', value);
+    if (pending && pending.expires > Date.now() && pending.resource === provider.resource.href) return pending;
+  };
+  const pendingPath = (path: 'login' | 'consent', id: string) => `/identity/${path}?` + new URLSearchParams({ request: id });
   const form = (action: string, body: string) => `<form method="post" action="${action}">${body}${action === '/identity/consent' ? '' : `<button class="p" type="submit">${action.endsWith('/login') ? 'Autentificare securizată' : action.endsWith('/activate') ? 'Activează contul și MFA' : 'Continuă'}</button>`}</form>`;
   const wrap = (fn: (req: express.Request, res: express.Response) => unknown) => (req: express.Request, res: express.Response, next: express.NextFunction) => { Promise.resolve().then(() => fn(req, res)).catch(() => { ctx.audit.log({ client: req.ip ?? '?', host: '-', action: 'identity', outcome: 'denied' }); res.status(400); page(res, 'Cerere respinsă', '<div class="card"><p>Verifică datele introduse, codul MFA sau valabilitatea invitației.</p><p><a href="/identity/">Înapoi la cont</a> · <a href="/identity/login">Autentificare</a></p></div>'); }); };
   const requireSession = (req: express.Request, admin = false) => { const s = session(store, req); if (!s || (admin && s.user.role !== 'administrator') || req.body.csrf !== s.csrf) throw new Error('unauthorized'); return session(store, req, true)!; };
@@ -82,12 +88,19 @@ export function identityRouter(ctx: Ctx, provider: OAuthProvider, localAdmin = f
   router.post('/shares/revoke', wrap((req, res) => { const s = requireSession(req); ctx.shares!.revoke(s.user.id, String(req.body.id)); res.redirect('/identity/shares'); }));
   router.post('/shares/run', wrap(async (req, res) => { const s = requireSession(req); const result = await ctx.shares!.execute(ctx, s.user.id, String(req.body.id), req.body.operation, req.body.command); page(res, 'Rezultat', `<pre>${esc(result.stdout)}${esc(result.stderr)}</pre><a href="/identity/shares">Partajări</a>`); }));
   router.get('/me', (req, res) => { const s = session(store, req); res.json({ user: s ? { id: s.user.id, name: s.user.name, role: s.user.role } : null }); });
-  router.get('/login', (_req, res) => page(res, 'Autentificare', form('/identity/login', field('name', 'Utilizator') + field('password', 'Parolă', 'password') + field('otp', 'TOTP sau cod de recuperare')) + (localAdmin ? '<p><a href="/identity/bootstrap">Configurare inițială</a></p>' : '')));
+  router.get('/login', (req, res) => {
+    const pending = pendingRequest(req.query.request);
+    const continuation = pending ? field('request', '', 'hidden', pending.id) : '';
+    page(res, 'Autentificare', form('/identity/login', continuation + field('name', 'Utilizator') + field('password', 'Parolă', 'password') + field('otp', 'TOTP sau cod de recuperare')) + (localAdmin ? '<p><a href="/identity/bootstrap">Configurare inițială</a></p>' : ''));
+  });
   router.post('/login', wrap(async (req, res) => {
     const u = await store.login(String(req.body.name), String(req.body.password), String(req.body.otp));
     const raw = randomToken(); store.put('session', sha256(raw), { id: sha256(raw), userId: u.id, csrf: randomToken(), expires: Date.now() + 28800000, idle: Date.now() + 1800000 });
     res.setHeader('Set-Cookie', `identity=${raw}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800${provider.issuer.protocol === 'https:' ? '; Secure' : ''}`);
-    ctx.audit.log({ client: u.id, userId: u.id, host: '-', action: 'login', outcome: 'ok' }); res.redirect('/identity/');
+    ctx.audit.log({ client: u.id, userId: u.id, host: '-', action: 'login', outcome: 'ok' });
+    const pending = pendingRequest(req.body.request);
+    if (pending) res.redirect(303, pendingPath('consent', pending.id));
+    else res.redirect('/identity/');
   }));
   if (localAdmin) {
     router.get('/bootstrap', (_req, res) => page(res, 'Primul administrator', form('/identity/bootstrap', field('master', 'Parolă master (vault existent sau nou)', 'password') + field('name', 'Nume administrator'))));
@@ -112,9 +125,13 @@ export function identityRouter(ctx: Ctx, provider: OAuthProvider, localAdmin = f
   }));
   router.post('/activate', wrap(async (req, res) => { const codes = await store.activate(String(req.body.token), String(req.body.password), String(req.body.otp)); page(res, 'Coduri de recuperare', `<p>Salvează aceste coduri. Fiecare poate fi folosit o singură dată.</p><pre>${codes.map(esc).join('\n')}</pre><a href="/identity/login">Autentificare</a>`); }));
   router.get('/consent', wrap((req, res) => {
+    const p = pendingRequest(req.query.request);
+    if (!p) {
+      res.status(400);
+      return page(res, 'Cererea OAuth a expirat', '<p>Pornește din nou conectarea în clientul MCP.</p>');
+    }
     const s = session(store, req);
-    if (!s) return page(res, 'Autentificare necesară', '<p>Autentifică-te, apoi revino la această pagină pentru autorizare.</p><a rel="noopener noreferrer" target="_blank" href="/identity/login">Autentificare</a>');
-    const p = store.get<any>('pending', String(req.query.request)); if (!p || p.expires < Date.now()) throw new Error('expired');
+    if (!s) return res.redirect(303, pendingPath('login', p.id));
     const c = store.get<any>('client', p.clientId);
     // Chromium applies form-action to the POST's OAuth redirect as well. Permit only
     // this pending request's callback origin, already validated by the OAuth handler.

@@ -59,3 +59,19 @@
 }
 
 .operation-progress{display:grid;gap:8px;margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px;color:var(--acc);font-size:13px}.operation-progress progress{width:100%;height:7px;accent-color:var(--acc)}[aria-disabled=true]{cursor:wait;opacity:.65}
+
+/* Personal vault management and command history. */
+.vault-manager { max-width: 1100px; width: 100%; box-sizing: border-box; }
+.vault-manager details { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--border, #334155); }
+.vault-manager summary { cursor: pointer; font-weight: 600; }
+.vault-manager form { display: grid; gap: .7rem; margin-top: .8rem; }
+.vault-manager label { display: grid; gap: .4rem; }
+.vault-manager button { justify-self: start; }
+.audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.audit-filters label { display: grid; gap: .4rem; }
+.table-scroll { overflow-x: auto; }
+.audit-command { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 180px; max-width: 600px; max-height: 200px; overflow: auto; margin: 0; }
+.audit-pagination { justify-content: space-between; margin-top: 1rem; }
+.audit-results td { vertical-align: top; }
+
+.audit-results table { min-width: 900px; }

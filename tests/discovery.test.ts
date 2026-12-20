@@ -48,11 +48,17 @@ for (const personal of [false, true]) it(`discovers authenticated tools with a l
     const failed = await fetch(endpoint, { method: 'POST', headers: { Authorization: 'Bearer invalid' } });
     expect(failed.status).toBe(i < 10 ? 401 : 429);
   }
+  for (let i = 0; i < 12; i++) {
+    const challenge = await fetch(endpoint, { method: 'POST' });
+    expect(challenge.status).toBe(401);
+    expect(challenge.headers.get('www-authenticate')).toContain('scope="mcp:use"');
+  }
   await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { Authorization: 'Bearer ' + tokens.access_token } } }));
-  const catalog = await client.listTools(); expect(catalog.tools.length).toBe(personal ? 11 : 9);
+  const catalog = await client.listTools(); expect(catalog.tools.length).toBe(personal ? 13 : 9);
   expect(JSON.stringify(catalog)).not.toMatch(/PRIVATE-TARGET|PRIVATE-PASSWORD|192\.0\.2\.25/);
   expect(vault.unlocked).toBe(false);
   const args: Record<string, Record<string, unknown>> = { run_command: { host: 'PRIVATE-TARGET', command: 'id' }, read_file: { host: 'PRIVATE-TARGET', path: '/etc/passwd' }, get_host_info: { host: 'PRIVATE-TARGET' }, run_security_check: { host: 'PRIVATE-TARGET' }, kubectl: { cluster: 'test-cluster', args: 'get pods' }, run_shared_operation: { share_id: 'test-share', command: 'id' } };
+  args.inspect_mikrotik_device = { id: '00000000-0000-4000-8000-000000000001', check: 'identity' };
   for (const tool of catalog.tools) {
     const result = await client.callTool({ name: tool.name, arguments: args[tool.name] ?? {} });
     if (tool.name === 'get_vault_status') {

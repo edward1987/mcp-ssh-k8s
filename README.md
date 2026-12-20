@@ -152,6 +152,22 @@ npm start
 3. Sign in, open the vault UI and unlock the vault with its master password. It remains locked after each restart.
 4. Add hosts/clusters, then use **Conturi si acces** to invite members and assign direct or group grants. The existing host `group` label is separate from security groups.
 
+### Personal vaults and portable backups
+
+Each user manages their own vaults from **Vaulturi**. Opening or importing a vault automatically locks their previous vault and cancels its pending approvals. Other users' vaults remain independent. Account administrators create users through invitations; there is no public signup, and the administrator role does not grant access to another user's vaults.
+
+**Exportă vaultul deschis** downloads a complete encrypted JSON backup after confirming the master password. It contains SSH hosts and passwords, private keys and passphrases, Kubernetes configurations, known host fingerprints, the security checklist and vault settings. On another server, sign in to an administrator-created account, choose **Importă un vault complet**, select the backup, choose a new vault name and enter the original master password. Import creates a separate vault without overwriting existing ones; its original recovery key remains valid. Accounts, OAuth sessions, instance tunnels, audit history and cross-user sharing permissions belong to the server and are not transferred as account access.
+
+**Jurnal de audit** lists the user's command history with filters for server/cluster, vault, AI client, server group, resource type, result, source, policy, date range and command text. Results are paginated, newest first, and include actual security-check commands, exit codes and durations. Blocked and denied requests are identified separately from attempted executions. Older records without a vault identifier remain visible as historical records.
+
+### Separate automation vault
+
+In **Setări → Vault separat pentru automatizare MCP**, select the hosts to copy from the currently open personal vault and activate the automation vault. This creates a separate encrypted vault for the signed-in owner; the main vault may then be locked or switched. The owner's authenticated MCP clients can use `list_automation_hosts`, `run_automation_command`, and `inspect_automation_routeros` without opening the main vault. Commands run without approval and are recorded in the audit log. The RouterOS inspection collects evidence; failed or unsupported checks and missing output must not be treated as a clean security result.
+
+Automatic reopening uses a server-held unlock secret protected by the identity encryption key in the data directory. Someone who obtains both the server key and the automation vault can decrypt its credentials. Protect the host and its backups accordingly. Host credentials and host-key pins are copies: update the automation selection after changing them. Revoking automation removes its stored key and vault; it cannot stop an SSH command already running. Revoking OAuth access or disabling the owner prevents subsequent authenticated MCP calls.
+
+Schedule the daily check in your AI client, if that client supports scheduled MCP calls. Ask it to call `list_automation_hosts`, then `inspect_automation_routeros` for each selected MikroTik, review the results and flag incomplete checks. The server does not itself schedule AI tasks or notify the owner. The existing `run_security_check` is for Linux, not RouterOS.
+
 See [personal vaults, revocable sharing and private HTTPS with Cloudflare DNS-01](docs/PERSONAL_VAULTS.md) for the current multi-user deployment and migration model.
 
 ## Client Integration

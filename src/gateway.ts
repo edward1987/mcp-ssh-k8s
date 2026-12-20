@@ -1,4 +1,6 @@
 import { createServer, request, type IncomingMessage, type ServerResponse, type OutgoingHttpHeaders } from "node:http";
+import { randomUUID } from "node:crypto";
+import { diagnostic, errorFields } from "./diagnostics.js";
 
 const HOP_HEADERS = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"];
 function cleanHeaders(input: OutgoingHttpHeaders): OutgoingHttpHeaders {
@@ -33,11 +35,27 @@ export function gatewayHandler(origin: string, adminPort: number, mcpPort: numbe
     for (const name of Object.keys(headers)) if (name.startsWith("x-forwarded-") || name === "forwarded" || name === "x-mcp-private-gateway") delete headers[name];
     headers.host = `127.0.0.1:${port}`;
     headers["x-mcp-private-gateway"] = "1";
+    const started = performance.now();
+    const failed = (event: string, error: unknown) => {
+      if (res.destroyed || res.writableEnded) return;
+      const requestId = res.getHeader("X-Request-Id") ?? randomUUID();
+      diagnostic("gateway", event, {
+        request_id: String(requestId), backend: mcp ? "mcp" : "admin",
+        duration_ms: Math.round(performance.now() - started), ...errorFields(error),
+      });
+      if (res.headersSent) { res.destroy(); return; }
+      res.setHeader("X-Request-Id", requestId);
+      res.writeHead(502).end("Gateway unavailable");
+    };
     const upstream = request({ hostname: "127.0.0.1", port, method: req.method, path: raw, headers }, response => {
-      res.writeHead(response.statusCode ?? 502, cleanHeaders(response.headers)); response.pipe(res);
+      response.on("error", error => failed("upstream_response_failed", error));
+      const replyHeaders = cleanHeaders(response.headers);
+      if (replyHeaders["x-request-id"]) res.setHeader("X-Request-Id", replyHeaders["x-request-id"]);
+      res.writeHead(response.statusCode ?? 502, replyHeaders);
+      response.pipe(res);
     });
-    upstream.setTimeout(650_000, () => upstream.destroy());
-    upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end("Gateway unavailable"); });
+    upstream.setTimeout(650_000, () => upstream.destroy(Object.assign(new Error("Upstream timed out"), { code: "ETIMEDOUT" })));
+    upstream.on("error", error => failed("upstream_request_failed", error));
     req.on("aborted", () => upstream.destroy()); res.on("close", () => upstream.destroy()); req.pipe(upstream);
   };
 }

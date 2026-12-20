@@ -12,6 +12,7 @@ import { startAdmin } from '../../src/admin/server.js';
 import { Audit } from '../../src/audit.js';
 import { Approvals } from '../../src/policy/policy.js';
 import { TunnelManager } from '../../src/tunnel/manager.js';
+import { AutomationVaults } from '../../src/vault/automation.js';
 const dir = mkdtempSync(join(tmpdir(), 'mcp-ui-'));
 const store = new IdentityStore(dir), vault = new Vault(join(dir, 'vault.json'));
 const approvals = new Approvals();
@@ -26,7 +27,7 @@ test.beforeAll(async () => {
   const port = (reserve.address() as { port: number }).port; await new Promise<void>(r => reserve.close(() => r()));
   base = 'http://127.0.0.1:' + port;
   const provider = new OAuthProvider(store, new URL(base), new URL(base + '/mcp'));
-  const ctx = { identities: store, vault, approvals, audit: new Audit(join(dir, 'audit.jsonl')) };
+  const ctx = { identities: store, vault, automation: new AutomationVaults(dir, store), approvals, audit: new Audit(join(dir, 'audit.jsonl')) };
   server = startAdmin(ctx, port, resolve('web'), new TunnelManager(vault, dir, 7778), { dataDir: dir, scriptsDir: resolve('scripts'), mcpPort: 7778, bridgePath: resolve('dist/mcp/stdio.js'), oauth: provider });
   if (!server.listening) await new Promise<void>(r => server.once('listening', r));
 });
@@ -108,6 +109,21 @@ test('mobile menu and account management fit narrow screens', async ({ page }) =
   await expect(page.getByRole('button', { name: 'Generează invitația' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/accounts-mobile.png', fullPage: true });
+});
+test('switches between direct Claude Code, the hosted connector, and local Desktop configuration', async ({ page }) => {
+  await unlock(page);
+  await page.locator('nav [data-t=clients]').click();
+  const selector = page.getByLabel('Client și metodă de conectare', { exact: true });
+  await expect(page.getByText('Connectorul Claude cere un URL HTTPS public', { exact: false })).toBeVisible();
+  await selector.selectOption('claude-cli');
+  await expect(page.locator('#client-config-blocks')).toContainText('claude mcp add --scope user --transport http ssh');
+  await selector.selectOption('claude-desktop');
+  await page.getByLabel('Calea către Node.js pe acest calculator').fill('C:\\Local Node\\node.exe');
+  await page.getByLabel('Calea către dist/mcp/stdio.js pe acest calculator').fill('C:\\MCP SSH\\dist\\mcp\\stdio.js');
+  const config = JSON.parse((await page.locator('#client-config-blocks pre').textContent())!);
+  expect(config.mcpServers.ssh).toMatchObject({
+    command: 'C:\\Local Node\\node.exe', args: ['C:\\MCP SSH\\dist\\mcp\\stdio.js'], env: { MCP_SSH_URL: base + '/mcp' },
+  });
 });
 test('locking clears infrastructure from the DOM and requires the master password again', async ({ page }) => {
   await unlock(page); await page.locator('nav [data-t=hosts]').click();

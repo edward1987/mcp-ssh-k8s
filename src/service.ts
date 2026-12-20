@@ -1,5 +1,5 @@
 import type { IdentityStore } from "./auth/store.js";
-import { requireAccess } from "./auth/context.js";
+import { requireAccess, identityContext } from "./auth/context.js";
 import type { Audit } from "./audit.js";
 import { checkReadOnly, type Approvals } from "./policy/policy.js";
 import type { HostMonitor } from "./health.js";
@@ -8,6 +8,7 @@ import { runSsh } from "./ssh/exec.js";
 import type { Cluster, Host, Vault } from "./vault/store.js";
 
 export interface Ctx {
+  automation?: import('./vault/automation.js').AutomationVaults;
   integrity?: import('./integrity.js').IntegrityMonitor;
   tls?: import("./tls/cloudflare.js").CloudflareTls;
   registry?: import("./vault/registry.js").VaultRegistry;
@@ -42,7 +43,7 @@ export async function runCommand(ctx: Ctx, client: string, ref: string, command:
   requireAccess(ctx, "host", host.id);
   const targetSnapshot = JSON.stringify(host);
   if (ctx.monitor && !ctx.monitor.isOnline(host)) throw new Error(`host "${host.name}" is offline (use list_hosts for reachable hosts)`);
-  const base = { client, host: host.name, action, command, mode: host.mode };
+  const base = { client, host: host.name, resourceId: host.id, resourceType: 'host' as const, group: host.group, vaultId: identityContext.getStore()?.vaultId, source: identityContext.getStore()?.operator ? 'operator' as const : 'ai' as const, executed: false, action, command, mode: host.mode };
 
   if (host.mode === "read-only") {
     const r = checkReadOnly(command, host.allowlist);
@@ -63,10 +64,10 @@ export async function runCommand(ctx: Ctx, client: string, ref: string, command:
   const t0 = Date.now();
   try {
     const r = await runSsh(vault, host, command, Math.min(Math.max(timeoutSec, 1), 600));
-    audit.log({ ...base, outcome: r.timedOut ? "timeout" : "ok", exitCode: r.exitCode, ms: Date.now() - t0 });
+    audit.log({ ...base, executed: true, outcome: r.timedOut ? "timeout" : r.exitCode != null && r.exitCode !== 0 ? "error" : "ok", exitCode: r.exitCode, ms: Date.now() - t0 });
     return r;
   } catch (e) {
-    audit.log({ ...base, outcome: "error: " + (e as Error).message, ms: Date.now() - t0 });
+    audit.log({ ...base, executed: true, outcome: "error: " + (e as Error).message, ms: Date.now() - t0 });
     throw e;
   }
 }
@@ -80,7 +81,7 @@ export async function runKube(ctx: Ctx, client: string, ref: string, command: st
   const targetSnapshot = JSON.stringify(cluster);
   const text = command.trim().replace(/^kubectl\s+/, "");
   const shown = "kubectl " + text;
-  const base = { client, host: "k8s:" + cluster.name, action: "kubectl", command: shown, mode: cluster.mode };
+  const base = { client, host: 'k8s:' + cluster.name, resourceId: cluster.id, resourceType: 'cluster' as const, group: cluster.group, vaultId: identityContext.getStore()?.vaultId, source: identityContext.getStore()?.operator ? 'operator' as const : 'ai' as const, executed: false, action: 'kubectl', command: shown, mode: cluster.mode };
 
   const args = splitArgs(text);
   const chk = checkKubectl(args, cluster.mode, manifest !== undefined);
@@ -104,10 +105,10 @@ export async function runKube(ctx: Ctx, client: string, ref: string, command: st
   try {
     const full = withDefaults(chk.parsed, { context: cluster.context, namespace: cluster.namespace, requestTimeoutSec });
     const r = await runKubectl(cluster.kubeconfig, full, { stdin: manifest, timeoutSec: Math.min(Math.max(timeoutSec, 1), 600), maxBytes: vault.d.settings.maxOutputBytes });
-    audit.log({ ...base, outcome: r.timedOut ? "timeout" : "ok", exitCode: r.exitCode, ms: Date.now() - t0 });
+    audit.log({ ...base, executed: true, outcome: r.timedOut ? "timeout" : r.exitCode != null && r.exitCode !== 0 ? "error" : "ok", exitCode: r.exitCode, ms: Date.now() - t0 });
     return r;
   } catch (e) {
-    audit.log({ ...base, outcome: "error: " + (e as Error).message, ms: Date.now() - t0 });
+    audit.log({ ...base, executed: true, outcome: "error: " + (e as Error).message, ms: Date.now() - t0 });
     throw e;
   }
 }

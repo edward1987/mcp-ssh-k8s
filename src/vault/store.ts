@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFil
 import { dirname } from "node:path";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { decrypt, deriveKey, encrypt, newKdf, type VaultFile } from "./crypto.js";
+import type { Router } from "../mikrotik/inventory.js";
 
 export type Mode = "read-only" | "approval" | "free";
 
@@ -56,6 +57,7 @@ export interface ChecklistItem {
 
 export interface VaultData {
   sharedRefs?: string[];
+  mikrotik?: Router[];
   hosts: Host[];
   keys: Key[];
   clusters: Cluster[];

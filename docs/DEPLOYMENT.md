@@ -104,11 +104,50 @@ Serviciul foloseste directoarele gestionate de systemd `/var/lib/mcp-ssh` si `/r
 
 ## Backup, restore si actualizare
 
+### Instalarea home: mcps.pcro.eu
+
+Configuratia este in `deploy/home/config.json`, iar manifestul ultimei instalari este generat in `deploy/home/kubernetes.yaml`. Scriptul foloseste explicit kubeconfigul `D:\apps\local.yaml` si contextul `local`, namespace-ul `mcp-ssh`, registry-ul Harbor, Traefik, ExternalDNS cu tinta `188.26.7.110`, certificatul emis prin `letsencrypt-cloudflare` si storage Longhorn.
+
+La finalul upgradeului, scriptul sincronizeaza DNS printr-o executie unica in controllerul ExternalDNS existent, cu filtre explicite pentru namespace-ul `mcp-ssh` si domeniul `mcps.pcro.eu`, pastrand credentialele si identificatorul TXT ale controllerului. Tipurile A/AAAA/CNAME sunt transmise ca flaguri separate, conform parserului v0.19 din cluster. Aceasta evita schimbarea configuratiei globale si a inregistrarilor celorlalte aplicatii. Repetarea doar a sincronizarii: `node scripts/deploy-home.mjs dns`.
+
+Din directorul proiectului, dupa modificarile de cod, actualizarea se face cu:
+
+```powershell
+.\scripts\upgrade-home.ps1
+# Operatii separate:
+.\scripts\upgrade-home.ps1 -Status
+.\scripts\upgrade-home.ps1 -BackupOnly
+.\scripts\upgrade-home.ps1 -Rollback
+```
+
+Sunt necesare Node, dependentele proiectului (`npm ci` la prima folosire), Docker Desktop pornit, autentificarea Docker in Harbor si accesul la cluster. Un alt kubeconfig poate fi ales cu `-Kubeconfig C:\cale\config.yaml`. Pe Linux, echivalentul este `node scripts/deploy-home.mjs upgrade --kubeconfig /cale/config.yaml` (ajusteaza `context` din configuratie daca difera).
+
+Upgradeul construieste si publica intai imaginea semnata, verifica integritatea ei, opreste singura replica, salveaza **intregul** director de date intr-un backup comprimat si criptat AES-256-GCM, verifica backupul, apoi aplica imaginea fixata prin digest si asteapta probele de sanatate. PVC-ul nu este reaplicat sau recreat la upgrade; UID-ul sau este verificat inainte si dupa rollout. Volumul Longhorn are politica de reclaim `Retain`. Vaulturile raman blocate dupa restart, iar aprobarile in asteptare sunt anulate la oprire. Actualizarea si backupul implica o scurta intrerupere.
+
+Backupurile sunt in `.release-cache/home/backups/`. Cheia lor este `.release-cache/home/backup-key.bin`, iar cheia persistenta de semnare este `.release-cache/home/integrity-signing-key.pem`. Aceste fisiere au permisiuni private, sunt ignorate de Git si excluse din contextul Docker. Pastreaza separat o copie protejata a cheilor si a backupurilor; fara cheia de backup, arhivele criptate nu pot fi recuperate. Nu sterge `.release-cache/home` intre upgradeuri. Metadata si manifestele fiecarui rollout sunt in `.release-cache/home/releases/`.
+
+Daca rolloutul esueaza, scriptul incearca sa restaureze template-ul anterior al aplicatiei, pastrand datele curente. `-Rollback` salveaza intai un backup nou si revine la imaginea dinaintea ultimului upgrade. Rollbackul imaginii nu restaureaza automat baza de date; pentru versiuni viitoare cu migrari incompatibile este necesara o restaurare offline separata a backupului. Un incident de integritate ramane blocant si nu este sters automat de script.
+
+Prima migrare foloseste `node scripts/deploy-home.mjs deploy --migrate-local D:\apps\mcp-ssh\data`, cu serverul local oprit. Fisierele locale sunt copiate prin flux direct in noul PVC; sursa ramane intacta. Importul in acest mod este refuzat daca exista deja un deployment sau PVC. Restaurarea datelor refuza directoarele ne-goale si verifica hashurile fiecarui fisier.
+
 Opreste instanta inainte de backup si copiaza **intregul** director de date: identity SQLite + cheia `identity.key`, vaulturi + fisierele envelope, legacy vault, audit si configurarea runtime. Un backup doar al `vault.json` nu restaureaza identitatile si vaulturile personale. Protejeaza si cripteaza backupul; cheia identity se afla alaturi de baza de date si protejarea discului/backupului este esentiala. Nu include datele in imaginea Docker.
 
 Restaureaza offline, verifica ownership/permisii pentru UID 1000 in container sau utilizatorul systemd, apoi porneste o singura instanta. Nu sterge volumul/PVC la upgrade (`docker compose down -v` sterge datele). Testeaza restaurarea separat; dupa restart, fiecare utilizator deblocheaza din nou vaultul personal. SIGTERM inchide listener-ele, refuza aprobarile ramase si blocheaza vaulturile, cu maximum 10s pentru inchidere.
 
 Pentru istoricul de audit obligatoriu sau detectarea modificarilor de catre un administrator al gazdei, trimite jurnalul catre un colector extern protejat. `audit.jsonl` este un fisier local, nu un registru imuabil.
+
+## Diagnosticarea erorilor MCP
+
+Serverul si gateway-ul scriu evenimente de diagnostic JSON pe stderr. Pentru instalarea home, afiseaza logul podului sau cauta ID-ul din antetul HTTP `X-Request-Id`:
+
+```powershell
+kubectl --kubeconfig D:\apps\local.yaml --context local -n mcp-ssh logs deployment/mcp-ssh --since=30m --timestamps
+kubectl --kubeconfig D:\apps\local.yaml --context local -n mcp-ssh logs deployment/mcp-ssh --since=30m | Select-String -SimpleMatch '<request-id>'
+```
+
+In Compose foloseste `docker compose logs --since=30m`, pe systemd `journalctl -u mcp-ssh --since '30 minutes ago'`, iar pe Windows verifica fisierul stderr din subdirectorul `logs` al directorului de date. Pentru clientii stdio cauta ID-ul afisat in mesajul de eroare in stderr-ul bridge-ului local.
+
+`http_error` include statusul HTTP si, unde este disponibil, motivul. `rpc_error` si `tool_error` pot aparea chiar cand statusul HTTP este 200. `request_interrupted` marcheaza o cerere inchisa inainte de finalizarea raspunsului. `upstream_request_failed` si `upstream_response_failed` indica o problema intre gateway si backend. Evenimentele includ metoda MCP si numele uneltei cand sunt recunoscute. Argumentele, tokenurile si continutul raspunsurilor nu intra in aceste evenimente. Pentru rezultatele comenzilor SSH si kubectl, consulta istoricul de audit al vaultului.
 
 ## Verificari inainte de livrare
 

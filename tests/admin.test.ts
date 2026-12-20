@@ -14,6 +14,7 @@ import { WebTunnelManager } from '../src/tunnel/web.js';
 import { CloudflareSetup } from '../src/tunnel/cloudflare.js';
 import { Audit } from '../src/audit.js';
 import { Approvals } from '../src/policy/policy.js';
+import { identityContext } from '../src/auth/context.js';
 import { setupHelper } from '../src/import/termiusLocal.js';
 
 vi.mock('../src/import/termiusLocal.js', async importOriginal => ({
@@ -49,6 +50,54 @@ const request = (path: string, user = 'admin', body?: Record<string, string>, or
   method: body ? 'POST' : 'GET', redirect: 'manual',
   headers: { Cookie: cookies[user] ?? '', ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), ...(origin ? { Origin: origin } : {}) },
   body: body ? new URLSearchParams(body) : undefined,
+});
+
+it('offers vault management only to authenticated owners, enforces CSRF and separates unlocked sessions', async () => {
+  const send = async (path: string, user: string, body: unknown, csrf?: string) => {
+    const response = await fetch(base + path, { method: 'POST', headers: { Cookie: cookies[user], 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: JSON.stringify(body) });
+    const sid = response.headers.get('set-cookie')?.split(';')[0];
+    if (sid) cookies[user] = cookies[user].split('; sid=')[0] + '; ' + sid;
+    return response;
+  };
+  expect((await request('/api/vaults', 'anonymous')).status).toBe(401);
+  expect((await send('/api/vaults', 'member', { name: 'Private', password: 'member master password' })).status).toBe(403);
+  let response = await send('/api/vaults', 'member', { name: 'Private', password: 'member master password', csrf: 'csrf-member' });
+  expect(response.status).toBe(200); const created = await response.json();
+  const firstCookie = cookies.member;
+  const adminList = await (await request('/api/vaults', 'admin')).json();
+  expect(JSON.stringify(adminList)).not.toContain(created.vault.id);
+  expect((await send(`/api/vaults/${created.vault.id}/open`, 'admin', { password: 'member master password', csrf: 'csrf-admin' })).status).toBe(400);
+  expect((await send(`/api/vaults/${created.vault.id}/select`, 'admin', { csrf: 'csrf-admin' })).status).toBe(400);
+  registry.get('member').d.hosts.push({ id: 'private', name: 'Private host', hostname: 'private.test', port: 22, user: 'root', mode: 'free', auth: 'password', password: 'SSH-SECRET', allowlist: [] }); registry.get('member').save();
+  response = await send('/api/vaults/export', 'member', { password: 'member master password' }, created.csrf);
+  expect(response.status).toBe(200); const backup = await response.json(); expect(JSON.stringify(backup)).not.toContain('SSH-SECRET');
+  response = await send('/api/vaults/import', 'member', { name: 'Restored', password: 'member master password', backup, csrf: 'csrf-member' });
+  expect(response.status).toBe(200); const imported = await response.json();
+  expect(registry.get('member', created.vault.id).unlocked).toBe(false);
+  expect(registry.get('member').d.hosts[0].password).toBe('SSH-SECRET');
+  expect((await fetch(base + '/api/hosts', { headers: { Cookie: cookies.member, 'X-Vault-Id': created.vault.id } })).status).toBe(409);
+  expect((await fetch(base + '/api/hosts', { headers: { Cookie: firstCookie } })).status).toBe(401);
+  expect((await send('/api/lock', 'member', {}, imported.csrf)).status).toBe(200);
+  expect((await request('/api/hosts', 'member')).status).toBe(401);
+});
+
+it('lists only the signed-in owner’s command history and keeps account creation administrator-only', async () => {
+  await registry.get('member').initialize('member master password');
+  const unlock = await fetch(base + '/api/unlock', { method: 'POST', headers: { Cookie: cookies.member, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'member master password' }) });
+  cookies.member += '; ' + unlock.headers.get('set-cookie')!.split(';')[0];
+  const audit = new Audit(join(dir, 'audit.jsonl'), true);
+  identityContext.run({ userId: 'member', clientId: 'ai-client' }, () => audit.log({ client: 'ai', host: 'member-host', action: 'run_command', command: 'uptime', outcome: 'ok' }));
+  identityContext.run({ userId: 'admin', clientId: 'admin-ai' }, () => audit.log({ client: 'ai', host: 'ADMIN-PRIVATE', action: 'run_command', command: 'ADMIN-SECRET', outcome: 'ok' }));
+  const result = await (await request('/api/audit/commands?search=uptime', 'member')).json();
+  expect(result.rows).toHaveLength(1); expect(result.rows[0].command).toBe('uptime'); expect(JSON.stringify(result)).not.toContain('ADMIN-');
+  expect((await request('/api/audit/commands?from=invalid', 'member')).status).toBe(400);
+  expect((await request('/identity/signup', 'anonymous')).status).toBe(404);
+  expect((await request('/identity/register', 'anonymous')).status).toBe(404);
+  const before = store.all('user').length;
+  expect((await request('/identity/invite', 'member', { csrf: 'csrf-member', name: 'unauthorized-user' })).status).toBe(400);
+  expect(store.all('user')).toHaveLength(before);
+  expect((await request('/identity/invite', 'admin', { csrf: 'csrf-admin', name: 'administrator-created-user' })).status).toBe(200);
+  expect(store.all('user')).toHaveLength(before + 1);
 });
 
 it('rejects non-admin direct access to every infrastructure control without executing installers', async () => {

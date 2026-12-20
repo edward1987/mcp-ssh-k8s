@@ -102,6 +102,8 @@ it('rejects code replay, wrong audience and unsafe redirects', async () => {
   const r = await token(user);
   await expect(provider.exchangeAuthorizationCode(clientInfo, r.code, r.verifier, clientInfo.redirect_uris[0], provider.resource)).rejects.toThrow();
   await expect(provider.exchangeRefreshToken(clientInfo, r.tokens.refresh_token, undefined, new URL('https://wrong.example/mcp'))).rejects.toThrow();
+  const differentOrigin = new OAuthProvider(store, new URL('https://wrong.example'), new URL('https://wrong.example/mcp'));
+  await expect(differentOrigin.exchangeRefreshToken(clientInfo, r.tokens.refresh_token, undefined, differentOrigin.resource)).rejects.toThrow('Invalid refresh token');
   expect(() => provider.clientsStore.registerClient({ redirect_uris: ['http://evil.example/cb'] })).toThrow();
 });
 it('rotates refresh tokens and revokes the family on replay', async () => {
@@ -129,6 +131,18 @@ it('generates OAuth configurations without workspace credentials', () => {
   }
   expect(() => canonicalUrl('http://remote.example')).toThrow();
 });
+it('offers a direct Claude connector and only uses server filesystem paths for loopback bridge setup', () => {
+  const options = { endpoint: 'https://example.com/mcp', nodePath: '/server/node', bridgePath: '/server/stdio.js' };
+  expect(clientSetup('claude-web', '', options)).toMatchObject({
+    instructions: expect.stringContaining('Automatic registration (DCR)'), blocks: [{ title: 'URL connector HTTPS', content: options.endpoint }],
+  });
+  expect(clientSetup('claude-cli', '', options).blocks[0].content).toContain('--transport http');
+  expect(JSON.stringify(clientSetup('claude-desktop', '', options))).not.toContain('/server/');
+  expect(clientSetup('claude-web', '', { ...options, endpoint: 'https://example.com:8443/mcp' }).blocks).toEqual([]);
+  expect(clientSetup('claude-desktop', '', { ...options, endpoint: 'http://127.0.0.1:7778/mcp' }).localPaths).toEqual({
+    node: options.nodePath, bridge: options.bridgePath,
+  });
+});
 
 it('exchanges codes over HTTP with PKCE and rejects invalid bindings', async () => {
   const verifier = randomToken(), challenge = Buffer.from(sha256(verifier), 'hex').toString('base64url');
@@ -141,6 +155,48 @@ it('exchanges codes over HTTP with PKCE and rejects invalid bindings', async () 
   const response = await exchange(verifier); expect(response.status).toBe(200);
   expect((await provider.verifyAccessToken((await response.json()).access_token)).extra.userId).toBe(user);
   expect((await exchange(verifier)).status).toBe(400);
+});
+it('registers a confidential Claude connector, validates its secret and refreshes OAuth directly over HTTP', async () => {
+  const redirect = 'https://claude.ai/api/mcp/auth_callback';
+  const registration = await fetch(new URL('/register', endpoint), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Claude Connector test', redirect_uris: [redirect], token_endpoint_auth_method: 'client_secret_post', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
+  });
+  expect(registration.status).toBe(201);
+  const client = await registration.json();
+  expect(client).toMatchObject({ token_endpoint_auth_method: 'client_secret_post', client_secret: expect.any(String) });
+  expect(JSON.stringify(store.get('client', client.client_id))).not.toContain(client.client_secret);
+  const issuer = await (await fetch(new URL('/.well-known/oauth-authorization-server', endpoint))).json();
+  expect(issuer.scopes_supported).toContain('offline_access');
+  const verifier = randomToken(), state = randomToken();
+  const query = new URLSearchParams({
+    client_id: client.client_id, redirect_uri: redirect, response_type: 'code', scope: 'mcp:use offline_access', state,
+    resource: endpoint, code_challenge_method: 'S256', code_challenge: Buffer.from(sha256(verifier), 'hex').toString('base64url'),
+  });
+  const begin = await fetch(new URL('/authorize?' + query, endpoint), { redirect: 'manual' });
+  const request = new URL(begin.headers.get('location')!).searchParams.get('request')!;
+  expect(request).toBeTruthy();
+  const callback = new URL(provider.consent(request, user, true));
+  expect(callback.origin).toBe('https://claude.ai');
+  expect(callback.searchParams.get('state')).toBe(state);
+  const code = callback.searchParams.get('code')!;
+  const grant = { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirect, resource: endpoint };
+  const grantRequest = (fields: Record<string, string>, secret: string) => fetch(new URL('/token', endpoint), {
+    method: 'POST', body: new URLSearchParams({ client_id: client.client_id, client_secret: secret, ...fields }),
+  });
+  expect((await grantRequest(grant, 'wrong')).status).toBe(400);
+  const exchange = await grantRequest(grant, client.client_secret);
+  expect(exchange.status).toBe(200);
+  const tokens = await exchange.json();
+  expect(tokens.scope).toBe('mcp:use offline_access');
+  const refresh = await grantRequest({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, resource: endpoint }, client.client_secret);
+  expect(refresh.status).toBe(200);
+  const refreshed = await refresh.json();
+  const mcp = new Client({ name: 'claude-direct-regression', version: '1' });
+  try {
+    await mcp.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { Authorization: 'Bearer ' + refreshed.access_token } } }));
+    expect((await mcp.listTools()).tools.some(tool => tool.name === 'get_vault_status')).toBe(true);
+  } finally { await mcp.close(); }
 });
 it('requires session CSRF for consent and does not expose MFA secrets', async () => {
   const raw = randomToken(), id = sha256(raw);

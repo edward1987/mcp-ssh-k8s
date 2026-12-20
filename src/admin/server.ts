@@ -21,6 +21,9 @@ import type { TunnelManager } from "../tunnel/manager.js";
 import { WebTunnelManager } from "../tunnel/web.js";
 import { normalizeKey } from "../vault/keys.js";
 import { type Cluster, type Host, type Mode } from "../vault/store.js";
+import { MAX_WINBOX_BYTES, parseWinbox } from "../import/winbox.js";
+import { deleteRouter, findRouter, mergeWinbox, publicRouter, routers, saveRouter, transportSchema } from "../mikrotik/inventory.js";
+import { auditRouterOperation, executeRouter, inspectRouter, routerOperation } from "../mikrotik/client.js";
 
 const MODES: Mode[] = ["read-only", "approval", "free"];
 
@@ -37,9 +40,9 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
     }
     next();
   });
-  app.use(express.json({ limit: "5mb" }));
+  app.use(express.json({ limit: "20mb" }));
 
-  const sessions = new Map<string, { csrf: string; userId: string }>();
+  const sessions = new Map<string, { csrf: string; userId: string; vaultId?: string }>();
   if (ctx.registry) ctx.registry.onLock = owner => {
     for (const [id, item] of sessions) if (item.userId === owner) sessions.delete(id);
     approvals.denyUser(owner);
@@ -79,7 +82,7 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
     if (session(opts.oauth.store, req)?.user.role !== 'administrator') return void res.status(403).json({ error: 'Administrator required' }); next();
   });
   const vaultAttempts = new Map<string, { until: number; count: number }>();
-  app.use(['/api/unlock', '/api/setup', '/api/recover', '/api/migrate'], (req, res, next) => {
+  app.use(['/api/unlock', '/api/setup', '/api/recover', '/api/migrate', '/api/vaults'], (req, res, next) => {
     if (req.method !== 'POST') return next();
     const id = identityContext.getStore()!.userId, prior = vaultAttempts.get(id), entry = prior && prior.until > Date.now() ? prior : { until: Date.now() + 60000, count: 0 };
     vaultAttempts.set(id, entry); if (++entry.count > 10) return void res.status(429).json({ error: 'Too many vault attempts' }); next();
@@ -89,7 +92,7 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
   const startSession = (res: express.Response) => {
     const sid = randomBytes(32).toString("hex");
     const csrf = randomBytes(24).toString("hex");
-    sessions.set(sid, { csrf, userId: identityContext.getStore()!.userId });
+    sessions.set(sid, { csrf, userId: identityContext.getStore()!.userId, vaultId: ctx.registry?.id(identityContext.getStore()!.userId) });
     res.setHeader("Set-Cookie", `sid=${sid}; HttpOnly; SameSite=Strict; Path=/${opts.oauth.issuer.protocol === "https:" ? "; Secure" : ""}`);
     return csrf;
   };
@@ -97,7 +100,8 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
 
   const auth: express.RequestHandler = (req, res, next) => {
     const s = sessions.get(cookie(req) ?? "");
-    if (!s || s.userId !== identityContext.getStore()?.userId || !vault.unlocked) return void res.status(401).json({ error: "locked" });
+    if (!s || s.userId !== identityContext.getStore()?.userId || (ctx.registry && s.vaultId !== ctx.registry.id(s.userId)) || !vault.unlocked) return void res.status(401).json({ error: "locked" });
+    if (ctx.registry && req.headers['x-vault-id'] && req.headers['x-vault-id'] !== s.vaultId) return void res.status(409).json({ code: 'VAULT_CHANGED', error: 'The active vault changed. Reload the selected vault.' });
     if (req.method !== "GET" && !eq(String(req.headers["x-csrf-token"] ?? ""), s.csrf))
       return void res.status(403).json({ error: "bad csrf token" });
     if (req.method !== 'GET') { vault.touch(); session(opts.oauth.store, req, true); }
@@ -114,10 +118,50 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
       }
     };
 
+  // Vault management is available with an account session, including while locked.
+  // The account CSRF token is distinct from the short-lived unlocked-vault session.
+  if (ctx.registry) {
+    const registry = ctx.registry;
+    const owner = () => identityContext.getStore()!.userId;
+    const managementAuth: express.RequestHandler = (req, res, next) => {
+      const s = session(opts.oauth.store, req);
+      if (!s || !eq(String(req.body.csrf ?? ''), s.csrf)) return void res.status(403).json({ error: 'bad csrf token' });
+      session(opts.oauth.store, req, true); next();
+    };
+    app.get('/api/vaults', wrap(req => ({ vaults: registry.list(owner()), selectedId: registry.id(owner()), csrf: session(opts.oauth.store, req)!.csrf })));
+    app.post('/api/vaults', managementAuth, wrap(async (req, res) => {
+      const result = await registry.create(owner(), String(req.body.name ?? ''), String(req.body.password ?? ''));
+      audit.log({ client: 'admin-ui', host: '-', action: 'vault-create', vaultId: result.vault.id, outcome: 'ok' });
+      return { ...result, csrf: startSession(res) };
+    }));
+    app.post('/api/vaults/import', managementAuth, wrap(async (req, res) => {
+      const result = await registry.importBackup(owner(), req.body.backup, String(req.body.password ?? ''), String(req.body.name ?? ''));
+      audit.log({ client: 'admin-ui', host: '-', action: 'vault-import', vaultId: result.vault.id, outcome: 'ok' });
+      return { ...result, csrf: startSession(res) };
+    }));
+    app.post('/api/vaults/:id/select', managementAuth, wrap(req => {
+      const id = String(req.params.id); registry.record(owner(), id);
+      registry.lockOwner(owner()); registry.identities.put('personal-vault', owner(), { id });
+    }));
+    app.post('/api/vaults/:id/open', managementAuth, wrap(async (req, res) => {
+      const target = registry.get(owner(), String(req.params.id));
+      await target.unlock(String(req.body.password ?? ''));
+      return { csrf: startSession(res) };
+    }));
+    app.post('/api/vaults/export', auth, wrap(async req => {
+      const id = registry.id(owner()), target = registry.current();
+      const archive = await target.exportBackup(registry.record(owner(), id).name, String(req.body.password ?? ''));
+      // Recheck the request's pinned vault after asynchronous password verification.
+      registry.current();
+      audit.log({ client: 'admin-ui', host: '-', action: 'vault-export', vaultId: id, outcome: 'ok' });
+      return archive;
+    }));
+  }
+
   // ---- session ----
   app.get("/api/status", (req, res) => {
     const s = sessions.get(cookie(req) ?? "");
-    res.json({ exists: vault.exists, legacyAvailable: !!ctx.registry?.legacy.exists && !opts.oauth.store.get("migration", "legacy"), unlocked: vault.unlocked && s?.userId === identityContext.getStore()?.userId, idleExpiresAt: vault.idleExpiresAt, csrf: vault.unlocked && s?.userId === identityContext.getStore()?.userId ? s?.csrf : undefined });
+    res.json({ multiVault: !!ctx.registry, vaultId: ctx.registry?.id(identityContext.getStore()!.userId), vaultName: ctx.registry?.record(identityContext.getStore()!.userId).name, exists: vault.exists, legacyAvailable: !!ctx.registry?.legacy.exists && !opts.oauth.store.get("migration", "legacy"), unlocked: vault.unlocked && s?.userId === identityContext.getStore()?.userId, idleExpiresAt: vault.idleExpiresAt, csrf: vault.unlocked && s?.userId === identityContext.getStore()?.userId ? s?.csrf : undefined });
   });
   if (ctx.registry) {
     app.post('/api/setup', wrap(async (req, res) => ({ recoveryKey: await ctx.registry!.current().initialize(String(req.body.password ?? '')), csrf: startSession(res) })));
@@ -157,6 +201,49 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
   // Only explicit, CSRF-protected interaction renews idle timers. Background GET polling does not.
   app.post("/api/activity", auth, wrap(() => ({ ok: true })));
   app.get("/api/storage", auth, (_req, res) => res.json({ dataDir: resolve(opts.dataDir) }));
+
+  if (ctx.automation) {
+    const automation = ctx.automation;
+    app.get('/api/automation-vault', auth, wrap(() => automation.list(identityContext.getStore()!.userId)));
+    app.put('/api/automation-vault', auth, wrap(async req => {
+      if (!Array.isArray(req.body.hostIds) || !req.body.hostIds.every((id: unknown) => typeof id === 'string')) throw new Error('Invalid host selection');
+      const owner = identityContext.getStore()!.userId;
+      await automation.configure(owner, ctx.registry ? ctx.registry.current() : vault, req.body.hostIds);
+      audit.log({ client: 'admin-ui', userId: owner, host: '-', action: 'automation-vault-configure', outcome: 'ok' });
+    }));
+    app.delete('/api/automation-vault', auth, wrap(() => {
+      const owner = identityContext.getStore()!.userId; automation.revoke(owner);
+      audit.log({ client: 'admin-ui', userId: owner, host: '-', action: 'automation-vault-revoke', outcome: 'ok' });
+    }));
+  }
+
+  app.get("/api/mikrotik", auth, wrap(() => routers(vault.d).map(publicRouter)));
+  app.post("/api/mikrotik", auth, wrap(req => saveRouter(vault, req.body)));
+  app.put("/api/mikrotik/:id", auth, wrap(req => saveRouter(vault, req.body, String(req.params.id))));
+  app.delete("/api/mikrotik/:id", auth, wrap(req => deleteRouter(vault, String(req.params.id))));
+  app.post("/api/mikrotik/import", auth, wrap(req => {
+    const file = req.body?.file;
+    if (typeof file !== "string" || file.length % 4 !== 0 || file.length > Math.ceil(MAX_WINBOX_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file)) {
+      throw new Error("Select a WinBox address book of at most 2 MiB.");
+    }
+    const { entries, skipped } = parseWinbox(Buffer.from(file, "base64"));
+    return { ...mergeWinbox(vault, entries), skipped };
+  }));
+  app.post("/api/mikrotik/:id/test", auth, wrap(async req => {
+    const router = findRouter(vault.d, String(req.params.id));
+    const transport = transportSchema.parse(req.body?.transport ?? router.preferred);
+    const result = await auditRouterOperation(ctx, router, transport, "RouterOS identity", () => inspectRouter(vault, router, transport, "identity"));
+    return { result };
+  }));
+  app.post("/api/mikrotik/:id/run", auth, wrap(async req => {
+    const router = findRouter(vault.d, String(req.params.id));
+    const parsed = routerOperation.safeParse(req.body);
+    if (!parsed.success) throw new Error("Invalid RouterOS operation. Check the command, REST path, and JSON arguments.");
+    const op = parsed.data;
+    const command = op.transport === "ssh" ? "RouterOS CLI" : op.transport === "rest" ? `${op.method} ${op.path}` : op.command;
+    const result = await auditRouterOperation(ctx, router, op.transport, command, () => executeRouter(vault, router, op));
+    return { result };
+  }));
 
   // ---- hosts ----
   const publicHost = (h: Host) => {
@@ -414,7 +501,7 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
     "/api/keys/:id",
     auth,
     wrap((req) => {
-      if (vault.d.hosts.some((h) => h.keyId === req.params.id)) throw new Error("key is used by a host");
+      if (vault.d.hosts.some((h) => h.keyId === req.params.id) || routers(vault.d).some(router => router.sshKeyId === req.params.id)) throw new Error("key is used by a host or MikroTik device");
       vault.d.keys = vault.d.keys.filter((k) => k.id !== req.params.id);
       vault.save();
     }),
@@ -483,15 +570,9 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
   );
 
   // ---- OAuth client configurations ----
-  const setupFor = (client: string, token: string) => clientSetup(client, token, { endpoint: opts.oauth.resource.href, nodePath: process.execPath, bridgePath: opts.bridgePath });
-  app.get("/api/clients", auth, wrap(() => ({ endpoint: opts.oauth.resource.href, clients: CLIENTS.map((c) => ({ ...c, ...setupFor(c.id, "<YOUR_MCP_TOKEN>") })) })));
-  app.post("/api/clients/:client", auth, wrap((req) => {
-    const client = String(req.params.client);
-    // Validate before issuing any credential.
-    setupFor(client, "<YOUR_MCP_TOKEN>");
-    if (client === "claude-desktop" && !existsSync(opts.bridgePath)) throw new Error("Build the application first: npm run build");
-    return setupFor(client, "");
-  }));
+  const setupFor = (client: string) => clientSetup(client, "", { endpoint: opts.oauth.resource.href, nodePath: process.execPath, bridgePath: opts.bridgePath });
+  app.get("/api/clients", auth, wrap(() => ({ endpoint: opts.oauth.resource.href, clients: CLIENTS.map((c) => ({ ...c, ...setupFor(c.id) })) })));
+  app.post("/api/clients/:client", auth, wrap(req => setupFor(String(req.params.client))));
   app.get("/api/tokens", auth, wrap(() => vault.d.tokens.map((t) => ({ id: t.id, name: t.name, created: t.created }))));
   // Infrastructure moved out of the personal-vault API. No legacy mutation remains.
   app.use('/api/tunnel', (_req, res) => res.status(410).json({ error: 'Manage the instance at /identity/admin' }));
@@ -509,6 +590,13 @@ export function startAdmin(ctx: Ctx, port: number, webDir: string, tunnel: Tunne
     }),
   );
   app.get("/api/audit", auth, wrap(() => audit.tail(300)));
+  app.get('/api/audit/commands', auth, wrap(req => {
+    const text = (name: string) => typeof req.query[name] === 'string' ? String(req.query[name]).slice(0, 1000) : undefined;
+    const date = (name: string) => { const value = text(name); if (!value) return undefined; const d = new Date(value); if (!Number.isFinite(d.getTime())) throw new Error('Invalid date filter'); return d.toISOString(); };
+    const result = audit.query({ page: Number(text('page')), limit: Number(text('limit')), host: text('host'), vaultId: text('vaultId'), client: text('client'), resourceType: text('resourceType'), group: text('group'), mode: text('mode'), source: text('source'), outcome: text('outcome'), search: text('search'), from: date('from'), to: date('to') });
+    const clientNames = Object.fromEntries(result.facets.clients.map(id => [id, opts.oauth.store.get<{ client_name?: string }>('client', id)?.client_name || id]));
+    return { ...result, clientNames };
+  }));
   app.get("/api/settings", auth, wrap(() => vault.d.settings));
   app.put(
     "/api/settings",
