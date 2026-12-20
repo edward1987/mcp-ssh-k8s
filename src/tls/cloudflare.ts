@@ -14,7 +14,16 @@ export class CloudflareTls {
   constructor(readonly store: IdentityStore, private apiFetch: typeof fetch = fetch) {}
   config(): TlsConfig | undefined { const c = this.store.get<TlsConfig>('runtime', 'tls-config'); return c ? { ...c, token: this.store.open(c.token) } : undefined; }
   configure(c: TlsConfig) { if (this.busy) throw new Error('Certificate operation in progress'); validateTlsConfig(c); this.store.put('runtime', 'tls-config', { ...c, token: this.store.seal(c.token) }); }
-  status() { const c = this.config(), cert = this.store.get<any>('runtime', 'tls-certificate'); return { configured: !!c, hostname: c?.hostname, privateIp: c?.privateIp, zoneId: c?.zoneId, email: c?.email, port: c?.port, staging: c?.staging, busy: this.busy, lastError: this.lastError, expires: cert?.expires, url: c ? `https://${c.hostname}${c.port === 443 ? '' : ':' + c.port}` : undefined }; }
+  status() {
+    const c = this.config();
+    const cert = this.store.get<{ hostname: string; staging: boolean; expires: number }>('runtime', 'tls-certificate');
+    const expires = c && cert?.hostname === c.hostname && cert.staging === c.staging ? cert.expires : undefined;
+    return {
+      configured: !!c, hostname: c?.hostname, privateIp: c?.privateIp, zoneId: c?.zoneId, email: c?.email,
+      port: c?.port, staging: c?.staging, busy: this.busy, lastError: this.lastError, expires,
+      url: c ? `https://${c.hostname}${c.port === 443 ? '' : ':' + c.port}` : undefined,
+    };
+  }
   certificate() { const c = this.config(), r = this.store.get<any>('runtime', 'tls-certificate'); if (!r || !c || r.hostname !== c.hostname || r.staging !== c.staging || r.expires <= Date.now()) return undefined; return { key: this.store.open(r.key), cert: r.cert }; }
   private async api(path: string, method = 'GET', body?: unknown) {
     const c = this.config()!;

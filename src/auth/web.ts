@@ -11,6 +11,8 @@ import { sha256 } from '../vault/store.js';
 import { session } from './session.js';
 export { session } from './session.js';
 import { infrastructureRouter } from '../admin/infrastructure.js';
+import { instanceDocument, instanceVersion } from '../admin/layout.js';
+import { tlsView } from '../admin/tls-view.js';
 import type { TunnelManager } from '../tunnel/manager.js';
 import type { WebTunnelManager } from '../tunnel/web.js';
 
@@ -21,7 +23,9 @@ export function identityRouter(ctx: Ctx, provider: OAuthProvider, localAdmin = f
   router.use(express.urlencoded({ extended: false, limit: '16kb' }), express.json({ limit: '16kb' }));
   router.use((req, _res, next) => { const s = session(store, req); if (s) identityContext.run({ userId: s.user.id, clientId: 'identity-ui', sessionId: s.id, operator: true }, next); else next(); });
   router.use((req, res, next) => {
-    res.set({ 'Cache-Control': 'no-store', 'Content-Security-Policy': IDENTITY_CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin' });
+    const instancePage = req.method === 'GET' && /^\/(?:admin(?:\/tls)?|tls)\/?$/i.test(req.path);
+    const csp = instancePage ? IDENTITY_CSP + "; connect-src 'self'" : IDENTITY_CSP;
+    res.set({ 'Cache-Control': 'no-store', 'Content-Security-Policy': csp, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin' });
     if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== provider.issuer.origin && !(localAdmin && req.headers.origin === `http://${req.headers.host}`)) return void res.status(403).send('Invalid origin');
     res.on('finish', () => { if (req.method === 'POST' && res.statusCode < 400) ctx.audit.log({ client: req.ip ?? '?', userId: session(store, req)?.user.id, host: '-', action: `identity ${req.path}`, outcome: String(res.statusCode) }); });
     next();
@@ -57,11 +61,20 @@ export function identityRouter(ctx: Ctx, provider: OAuthProvider, localAdmin = f
   const wrap = (fn: (req: express.Request, res: express.Response) => unknown) => (req: express.Request, res: express.Response, next: express.NextFunction) => { Promise.resolve().then(() => fn(req, res)).catch(() => { ctx.audit.log({ client: req.ip ?? '?', host: '-', action: 'identity', outcome: 'denied' }); res.status(400); page(res, 'Cerere respinsă', '<div class="card"><p>Verifică datele introduse, codul MFA sau valabilitatea invitației.</p><p><a href="/identity/">Înapoi la cont</a> · <a href="/identity/login">Autentificare</a></p></div>'); }); };
   const requireSession = (req: express.Request, admin = false) => { const s = session(store, req); if (!s || (admin && s.user.role !== 'administrator') || req.body.csrf !== s.csrf) throw new Error('unauthorized'); return session(store, req, true)!; };
   if (localAdmin && infrastructure) router.use('/admin', infrastructureRouter(ctx, provider, infrastructure.tunnel, infrastructure.dataDir, infrastructure.webTunnel));
+  router.get(['/tls/status', '/admin/tls/status'], (req, res) => {
+    const s = session(store, req);
+    if (!s || s.user.role !== 'administrator' || !ctx.tls) return void res.sendStatus(403);
+    res.json({ version: instanceVersion(ctx.tls.status()) });
+  });
   router.get(['/tls', '/admin/tls'], wrap((req, res) => {
-    const s = session(store, req); if (!s || s.user.role !== 'administrator' || !ctx.tls) throw new Error('Unauthorized');
+    const s = session(store, req);
+    if (!s || s.user.role !== 'administrator' || !ctx.tls) throw new Error('Unauthorized');
     const status = ctx.tls.status();
-    if (status.busy) res.setHeader('Refresh', '3');
-    page(res, 'HTTPS privat · Let’s Encrypt / Cloudflare', `<p><a href="/identity/admin">Administrare instanță</a></p><div class="security-banner">DNS-only către IP privat. Nu deschide porturi publice. Numele certificatului apare în Certificate Transparency; IP-ul privat va exista în DNS public.</div>${status.busy ? '<div class="operation-progress" role="status">Emiterea certificatului este in curs. Starea se actualizeaza automat.<progress aria-label="Emitere certificat"></progress></div>' : ''}<pre>${esc(JSON.stringify(status, null, 2))}</pre>` + form('/identity/admin/tls', field('csrf', '', 'hidden', s.csrf) + field('hostname', 'Hostname', 'text', status.hostname ?? '') + field('privateIp', 'IP privat VPN', 'text', status.privateIp ?? '') + field('zoneId', 'Cloudflare Zone ID', 'text', status.zoneId ?? '') + field('email', 'Email ACME', 'email', status.email ?? '') + field('token', 'Cloudflare API token — DNS Edit pentru zona aleasă', 'password') + '<label><input type="checkbox" name="staging" value="yes" checked> Staging (certificat de test, neacceptat de browsere)</label><label><input type="checkbox" required name="terms" value="yes"> Accept termenii Let’s Encrypt și publicarea DNS/CT.</label>') + form('/identity/admin/tls/issue', field('csrf', '', 'hidden', s.csrf)));
+    res.type('html').send(instanceDocument({
+      section: 'tls', title: 'HTTPS privat · Let’s Encrypt / Cloudflare', user: s.user.name,
+      body: tlsView(status, s.csrf), hasCloudflare: !!infrastructure?.webTunnel,
+      refresh: { url: '/identity/tls/status', key: instanceVersion(status) },
+    }));
   }));
   router.post(['/tls', '/admin/tls'], wrap((req, res) => {
     requireSession(req, true); if (!ctx.tls || req.body.terms !== 'yes') throw new Error('Consent required');

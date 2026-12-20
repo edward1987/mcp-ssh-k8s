@@ -125,8 +125,8 @@ it('requires CSRF for Cloudflare operations, serializes setup and exposes the to
     expect((await request('/identity/admin/cloudflare/provision', 'admin', body)).status).toBe(409);
     expect((await request('/identity/admin/cloudflare/connect', 'admin', { csrf: 'csrf-admin', secret: 'DO-NOT-LEAK' })).status).toBe(409);
     expect((await request('/identity/admin/web-tunnel/configure', 'admin', { csrf: 'csrf-admin' })).status).toBe(409);
-    const page = await (await request('/identity/admin')).text();
-    expect(page).toContain('permissionGroupKeys='); expect(page).toContain('Creeaza si conecteaza'); expect(page).not.toContain('DO-NOT-LEAK');
+    const page = await (await request('/identity/admin?view=cloudflare')).text();
+    expect(page).toContain('permissionGroupKeys='); expect(page).toContain('Publică și conectează'); expect(page).not.toContain('DO-NOT-LEAK');
     finish(); await new Promise<void>(r => setImmediate(r));
     expect(await (await request('/identity/admin')).text()).toContain('Cloudflare configurat');
   } finally { finish?.(); provision.mockRestore(); connect.mockRestore(); }
@@ -148,8 +148,8 @@ it('manages Gemini and Claude web transport with locked vaults, CSRF and encrypt
   expect((await request(path, 'admin', { ...config, origin: 'http://unsafe.example.com' })).status).toBe(400);
   expect((await request(path, 'admin', config)).status).toBe(302);
   expect(JSON.stringify(store.get('runtime', 'web-tunnel'))).not.toContain(config.token);
-  const page = await (await request('/identity/admin')).text();
-  expect(page).toContain('Gemini Web'); expect(page).toContain('Claude Web'); expect(page).toContain('Reporneste aplicatia'); expect(page).not.toContain(config.token);
+  const page = await (await request('/identity/admin?view=cloudflare')).text();
+  expect(page).toContain('Gemini Web'); expect(page).toContain('Claude Web'); expect(page).toContain('Repornește aplicația'); expect(page).not.toContain(config.token);
   expect(registry.get('admin').unlocked).toBe(false);
   expect((await request('/identity/admin/web-tunnel/start', 'admin', { csrf: 'csrf-admin' })).status).toBe(400);
   expect((await request(path, 'admin', { ...config, token: '', autoStart: '' })).status).toBe(302);
@@ -170,11 +170,11 @@ it('protects and serializes installation of the web runtime', async () => {
 it('manages the encrypted instance configuration with all personal vaults locked', async () => {
   expect(registry.get('admin').unlocked).toBe(false);
   const page = await request('/identity/admin'); expect(page.status).toBe(200);
-  expect(await page.text()).toContain('Componente instalate pe server / container');
+  expect(await page.text()).toContain('Endpoint MCP direct');
   expect((await request('/identity/admin/tunnel/configure', 'admin', { csrf: 'csrf-admin', tunnelId: 'tunnel_test123', apiKey: 'RUNTIME-SECRET', autoStart: 'yes' })).status).toBe(302);
   expect(registry.get('admin').unlocked).toBe(false);
   expect(JSON.stringify(store.get('runtime', 'tunnel'))).not.toContain('RUNTIME-SECRET');
-  const body = await (await request('/identity/admin')).text();
+  const body = await (await request('/identity/admin?view=openai')).text();
   expect(body).toContain('tunnel_test123'); expect(body).not.toContain('RUNTIME-SECRET');
   const start = vi.spyOn(tunnel, 'start').mockImplementation(() => {});
   expect((await request('/identity/admin/tunnel/start', 'admin', { csrf: 'csrf-admin' })).status).toBe(302);
@@ -240,13 +240,16 @@ it('redirects immediately while domains reload and refreshes progress until comp
   try {
     const response = await request('/identity/admin/cloudflare/connect', 'admin', { csrf: 'csrf-admin', secret: 'synthetic-credential' });
     expect(response.status).toBe(302);
-    const running = await request('/identity/admin');
-    expect(running.headers.get('refresh')).toBe('3');
+    expect(response.headers.get('location')).toBe('/identity/admin?view=cloudflare');
+    const running = await request('/identity/admin?view=cloudflare');
+    expect(running.headers.get('refresh')).toBeNull();
     expect(await running.text()).toContain('<progress');
+    const before = await (await request('/identity/admin/status')).json();
+    expect((await request('/identity/admin/status', 'member')).status).toBe(403);
     expect((await request('/identity/admin/cloudflare/connect', 'admin', { csrf: 'csrf-admin' })).status).toBe(409);
     finish(); await new Promise<void>(resolve => setImmediate(resolve));
-    const completed = await request('/identity/admin');
-    expect(completed.headers.get('refresh')).toBeNull();
+    const completed = await request('/identity/admin?view=cloudflare');
     expect(await completed.text()).toContain('Cont Cloudflare conectat');
+    expect(await (await request('/identity/admin/status')).json()).not.toEqual(before);
   } finally { finish?.(); connect.mockRestore(); }
 });

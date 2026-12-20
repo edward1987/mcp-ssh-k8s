@@ -130,7 +130,7 @@ it('keeps the submitted form values while initial zone verification is pending',
   const pending = setup.provision({ zoneId, subdomain: 'chosen', autoStart: false });
   expect(setup.status().draft).toEqual({ zoneId, subdomain: 'chosen', autoStart: false });
   expect(setup.status().busy).toBe(true);
-  const html = cloudflarePanel(setup, 'csrf', true, true);
+  const html = cloudflarePanel(setup.status(), 'csrf', true, true, '');
   expect(html).toContain('value="chosen"');
   expect(html).toContain(`value="${zoneId}" selected`);
   expect(html).not.toContain('value="yes" checked');

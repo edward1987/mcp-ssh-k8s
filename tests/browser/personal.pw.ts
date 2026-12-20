@@ -61,7 +61,10 @@ test('administrator can configure instance infrastructure from a locked vault on
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto(base);
   await page.getByRole('link', { name: 'Administrare instanță →', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Administrare instanță', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Componente instalate pe server / container' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Endpoint MCP direct' })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('admin-overview-mobile.png'), fullPage: true });
+  const nav = page.getByRole('navigation', { name: 'Administrarea instanței' });
+  await nav.getByRole('link', { name: 'Tunel OpenAI', exact: true }).click();
   await page.getByLabel('Tunnel ID', { exact: true }).fill('tunnel_locked123');
   await page.getByLabel('API key runtime', { exact: true }).fill('private-runtime-secret');
   await page.getByRole('button', { name: 'Salvează configurația' }).click();
@@ -70,7 +73,7 @@ test('administrator can configure instance infrastructure from a locked vault on
   expect(registry.get('ana').unlocked).toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/instance-admin-mobile.png', fullPage: true });
-  await page.getByRole('link', { name: 'Configurează HTTPS privat →' }).click();
+  await nav.getByRole('link', { name: 'HTTPS privat', exact: true }).click();
   await expect(page.getByLabel('IP privat VPN')).toBeVisible();
 });
 
@@ -79,12 +82,12 @@ test('Cloudflare setup exposes token creation, account domains and one-click pro
   store.put('runtime', 'cloudflare-api', { mode: 'token', email: '', secret: store.seal('synthetic-api-secret-for-ui') });
   store.put('runtime', 'cloudflare-zones', [{ id: zoneId, name: 'example.com', status: 'active', account: { id: 'b'.repeat(32), name: 'My Cloudflare' } }]);
   try {
-    await login(context, 'ana'); await page.setViewportSize({ width: 390, height: 844 }); await page.goto(base + '/identity/admin');
-    const link = page.getByRole('link', { name: 'Creeaza API token Cloudflare' });
+    await login(context, 'ana'); await page.setViewportSize({ width: 390, height: 844 }); await page.goto(base + '/identity/admin?view=cloudflare');
+    const link = page.getByRole('link', { name: 'Creează API token Cloudflare' });
     await expect(link).toHaveAttribute('href', /dash\.cloudflare\.com\/profile\/api-tokens\?permissionGroupKeys=/);
     await expect(page.getByLabel('Domeniu Cloudflare')).toHaveValue(zoneId);
     await expect(page.getByLabel('Subdomeniu', { exact: true })).toHaveValue('mcp');
-    await expect(page.getByRole('button', { name: 'Creeaza si conecteaza — 1 click', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Publică și conectează', exact: true })).toBeEnabled();
     await expect(page.getByLabel('API token / API key Cloudflare')).toHaveValue('');
     expect(await page.content()).not.toContain('synthetic-api-secret-for-ui');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -112,7 +115,7 @@ test('an existing empty personal vault can import old data without changing its 
 
 
 test('native forms show progress immediately and recover after back navigation', async ({ page, context }) => {
-  await login(context, 'ana'); await page.goto(base + '/identity/admin');
+  await login(context, 'ana'); await page.goto(base + '/identity/admin?view=cloudflare');
   await page.evaluate(() => document.addEventListener('submit', event => event.preventDefault()));
   const form = page.locator('form[action="/identity/admin/cloudflare/connect"]');
   await form.locator('[name=secret]').fill('synthetic-secret-for-progress-test');
@@ -126,4 +129,21 @@ test('native forms show progress immediately and recover after back navigation',
   await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
   await expect(form.locator('.operation-progress')).toHaveCount(0);
   await expect(form).not.toHaveAttribute('aria-busy', 'true');
+});
+
+test('switches admin sections and preserves a draft when live status changes', async ({ page, context }) => {
+  await login(context, 'ana');
+  await page.goto(base + '/identity/admin');
+  await expect(page.getByRole('heading', { name: 'Endpoint MCP direct' })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('admin-overview-desktop.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Temă luminoasă' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.getByRole('navigation', { name: 'Administrarea instanței' }).getByRole('link', { name: 'Cloudflare', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.route('**/identity/admin/status', route => route.fulfill({ json: { version: 'changed-by-another-admin' } }));
+  const secret = page.getByLabel('API token / API key Cloudflare');
+  await secret.fill('local-draft');
+  await expect(page.getByRole('status').filter({ hasText: 'Starea instanței s-a modificat' })).toBeVisible({ timeout: 12_000 });
+  await expect(secret).toHaveValue('local-draft');
+  await expect(page.getByRole('link', { name: 'Cloudflare', exact: true })).toHaveAttribute('aria-current', 'page');
 });

@@ -34,21 +34,21 @@ Pentru instalarea home, o cerere anonimă la `https://mcps.pcro.eu/mcp` trebuie 
 
 ## Cloudflare Tunnel pentru Gemini și Claude
 
-In **Administrare instanta** (`/identity/admin`) exista sectiunea **Gemini Web si Claude Web**, disponibila administratorilor chiar cu vaulturile personale blocate.
+În **Administrare instanță** (`/identity/admin`), pagina **Cloudflare** include configurarea automată și opțiunile pentru un tunel existent. Pagina **Componente** gestionează runtime-ul cloudflared. Ambele pagini sunt disponibile administratorilor cu vaultul personal blocat.
 
 ### Configurare automata Cloudflare
 
-In admin foloseste sectiunea **Configurare automata Cloudflare**:
+În pagina **Cloudflare**, folosește secțiunea **Configurare automată Cloudflare**.
 
-1. Apasa **Creeaza API token Cloudflare**. Linkul deschide formularul oficial cu permisiunile Account → Cloudflare Tunnel → Edit, Zone → DNS → Edit si Zone → Zone → Read. Verifica cele trei permisiuni si restrange accesul la contul si domeniile necesare, apoi confirma crearea tokenului in Cloudflare. Domeniul trebuie sa fie deja activ in Cloudflare.
-2. Copiaza API tokenul in admin si apasa **Conecteaza contul si incarca domeniile**. Alternativ, poti selecta **Global API Key** si introduce cheia impreuna cu emailul contului. Tokenul API cu permisiuni restranse este optiunea recomandata. Campul gol pastreaza credentialul salvat pentru acelasi tip de autentificare si acelasi email.
+1. Apasă **Creează API token Cloudflare**. Linkul deschide formularul oficial cu permisiunile Account → Cloudflare Tunnel → Edit, Zone → DNS → Edit și Zone → Zone → Read. Restrânge accesul la contul și domeniile necesare, apoi confirmă crearea tokenului în Cloudflare. Domeniul trebuie să fie deja activ în Cloudflare.
+2. Copiază tokenul API în formular și apasă **Conectează contul**. Dacă folosești **Global API Key**, introdu și emailul contului. Un câmp gol păstrează credențiala salvată pentru același tip de autentificare și același email.
 3. Alege domeniul din lista incarcata automat, introdu un subdomeniu simplu, de exemplu `mcp`, si alege daca doresti conectare automata la pornirea instantei.
-4. Apasa **Creeaza si conecteaza — 1 click**. Aplicatia instaleaza cloudflared daca lipseste, creeaza un tunel administrat de Cloudflare, configureaza ruta spre portul MCP local cu Host header corect si fallback 404, creeaza CNAME-ul proxied si obtine tokenul de rulare. URL-ul OAuth si discovery-ul MCP sunt activate imediat, fara restart, iar conexiunea este pornita.
+4. Apasă **Publică și conectează**. Aplicația instalează cloudflared dacă lipsește, creează tunelul și ruta către portul MCP, configurează CNAME-ul și obține tokenul de rulare. URL-ul OAuth și discovery-ul MCP sunt activate imediat, iar conexiunea pornește.
 5. Actualizeaza starea din admin. Endpointul rezultat este `https://mcp.domeniul-tau/mcp`; adauga-l in Gemini sau Claude si autorizeaza contul propriu. Propagarea DNS si emiterea certificatului edge Cloudflare pot dura dupa finalizarea configurarii.
 
 Daca `AUTH_URL` sau `MCP_PUBLIC_URL` sunt fixate in mediul procesului, trebuie sa corespunda hostname-ului ales. O nepotrivire opreste configurarea inainte de crearea resurselor; corecteaza mediul si reporneste aplicatia. Schimbarea originii OAuth necesita reautorizarea conectorilor existenti.
 
-Credentialul API si tokenul de rulare sunt stocate separat, criptat. Erorile API nu expun credentialele sau raspunsurile brute. Inregistrarile DNS incompatibile nu sunt suprascrise. Etapele si ID-urile resurselor sunt persistente: la un esec apasa **Reia configurarea si conecteaza — 1 click** cu acelasi domeniu si subdomeniu. Tunelul si CNAME-ul deja create sunt refolosite. Inclusiv un raspuns pierdut la crearea tunelului poate fi recuperat folosind numele unic rezervat instantei. Schimbarea zonei sau a hostname-ului unei configuratii administrate existente se face explicit in Cloudflare; wizardul nu sterge resursele vechi.
+Aplicația stochează credențiala API și tokenul de rulare separat și criptat. Mesajele de eroare afișează starea operației fără credențiale sau răspunsuri API brute. La un eșec, apasă **Reia publicarea și conectează** cu același domeniu și subdomeniu. Aplicația refolosește tunelul și CNAME-ul existente și păstrează înregistrările DNS incompatibile. Schimbă zona sau hostname-ul unei configurații administrate existente din Cloudflare.
 
 Linkul de creare a tokenului precompleteaza formularul, iar confirmarea crearii ramane in contul Cloudflare, conform [documentatiei pentru template URLs](https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/). Automatizarea foloseste [API-ul oficial pentru creare tunel, ingress si DNS](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel-api/).
 
@@ -56,10 +56,10 @@ Linkul de creare a tokenului precompleteaza formularul, iar confirmarea crearii 
 
 1. Creeaza un tunel Cloudflared administrat din Cloudflare Zero Trust. Foloseste un hostname stabil din domeniul tau, de exemplu `mcp.example.com`.
 2. Configureaza public hostname pentru service `HTTP`, URL `127.0.0.1:7778` (sau portul MCP ales). Cloudflared este instalat in mediul aplicatiei; intr-un container sau pod, loopback indica acelasi container/pod. Pastreaza hostname-ul HTTP public sau seteaza HTTP Host Header la hostname-ul public configurat. Nu directiona ruta spre portul admin `7777`.
-3. In admin apasa **Instaleaza cloudflared**. Sunt acceptate Windows x64 si Linux x64/ARM64, in functie de existenta binarului oficial cu digest SHA-256. Instalarea se face in directorul persistent de date, fara privilegii de sistem. Pentru actualizare opreste mai intai tunelul.
+3. În **Componente**, apasă **Instalează cloudflared**. Sunt acceptate Windows x64 și Linux x64/ARM64, în funcție de disponibilitatea binarului oficial cu digest SHA-256. Instalarea se face în directorul persistent de date. Pentru actualizare, oprește întâi tunelul.
 4. Salveaza URL-ul public HTTPS si tokenul tunelului. Tokenul nu este un API token DNS Cloudflare; foloseste tokenul connectorului din configuratia tunelului. Este criptat pe disc si transmis runtime-ului prin mediu, fara afisare in argumentele procesului sau in pagina admin. Un camp gol pastreaza tokenul existent.
 5. Bifeaza **Conecteaza automat la pornirea instantei** daca doresti pornire automata. Salveaza si reporneste aplicatia pentru activarea noii origini OAuth. Daca sunt definite `AUTH_URL` si `MCP_PUBLIC_URL`, seteaza-le la `https://mcp.example.com` si `https://mcp.example.com/mcp`; variabilele de mediu au prioritate.
-6. Apasa **Conecteaza Gemini / Claude Web** daca nu ai ales pornirea automata. **Deconecteaza** opreste transportul pana la urmatoarea conectare manuala sau pornire a aplicatiei. Debifeaza si salveaza pentru a dezactiva si pornirea la urmatorul restart. Oprirea neasteptata a procesului determina o noua incercare dupa cinci secunde; Cloudflared gestioneaza reconectarea proprie la retea.
+6. În **Cloudflare**, apasă **Pornește tunelul** dacă ai ales pornirea manuală. **Deconectează tunelul** oprește transportul. Pentru a dezactiva pornirea după restart, debifează opțiunea de pornire automată și salvează. La oprirea neașteptată a procesului, aplicația reîncearcă pornirea după cinci secunde.
 
 Cele doua aplicatii folosesc acelasi transport, deci oprirea lui intrerupe accesul ambelor prin aceasta ruta. Starea **Conectat la Cloudflare** indica inregistrarea transportului; nu certifica autentificarea conturilor sau configurarea DNS/rutei. Nu pune un login interactiv Cloudflare Access in fata rutei MCP/OAuth. Aceasta ruta publica accesul HTTPS la MCP si paginile sale de autentificare; politicile OAuth, MFA si permisiunile individuale continua sa se aplice. Administrarea si deblocarea vaultului se fac in interfata aplicatiei, separat de autentificarea conectorului.
 

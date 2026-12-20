@@ -1,9 +1,45 @@
 import { escapeHtml as e } from '../auth/ui.js';
 import { CLOUDFLARE_TOKEN_URL, type CloudflareSetup } from '../tunnel/cloudflare.js';
+import { notice, panel, statusPill } from './layout.js';
 
-export function cloudflarePanel(setup: CloudflareSetup, csrf: string, busy: boolean, autoStart: boolean) {
-  const s = setup.status(), m = s.managed;
-  const form = (action: string, fields: string, label: string, disabled = false) => `<form method="post" action="/identity/admin/cloudflare/${action}"><input type="hidden" name="csrf" value="${e(csrf)}">${fields}<button type="submit" ${disabled || busy ? 'disabled' : ''}>${label}</button></form>`;
-  const subdomain = s.draft?.subdomain ?? m?.hostname.split('.')[0] ?? 'mcp';
-  return `<div class="card"><h3>Configurare automata Cloudflare</h3>${busy ? '<p role="status" aria-live="polite"><strong>Operatie in curs...</strong> Starea se actualizeaza automat la 3 secunde. Configurarea continua pe server.</p><progress aria-label="Configurare Cloudflare in curs"></progress>' : ''}<p>1. <a class="button" href="${e(CLOUDFLARE_TOKEN_URL)}" target="_blank" rel="noreferrer">Creeaza API token Cloudflare ↗</a></p><p>Formularul precompleteaza Account → Cloudflare Tunnel → Edit, Zone → DNS → Edit si Zone → Zone → Read. Alege contul si domeniile necesare si confirma crearea in Cloudflare. Copiaza tokenul aici o singura data.</p>${form('connect', `<label>Tip credential<select name="mode"><option value="token" ${s.mode === 'token' ? 'selected' : ''}>API Token (recomandat)</option><option value="global" ${s.mode === 'global' ? 'selected' : ''}>Global API Key</option></select></label><label>API token / API key Cloudflare ${s.hasCredential ? '(gol = pastreaza credentialul salvat)' : ''}<input type="password" name="secret" autocomplete="new-password"></label><label>Email Cloudflare (doar pentru Global API Key)<input type="email" name="email" value="${e(s.email)}" autocomplete="off"></label><p class="form-note">Credentialul API si tokenul de rulare al tunelului sunt stocate separat, criptat. Pentru Global API Key: <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">pagina de credentiale Cloudflare</a>.</p>`, s.hasCredential ? 'Verifica si reincarca domeniile' : 'Conecteaza contul si incarca domeniile')}${s.hasCredential ? '<p class="ok">Credential API salvat. Domenii active incarcate: ' + s.zones.length + '.</p>' : ''}${s.hasCredential ? '<p class="form-note">La salvare se verifica accesul de citire la zone, DNS si tuneluri. Necesar: Zone Read, DNS Edit si Cloudflare Tunnel Edit pentru contul si domeniul ales. Verificarile de citire nu confirma drepturile de scriere; acestea sunt verificate de Cloudflare la creare. Campul token ramane gol deoarece credentialul este deja salvat.</p>' : ''}${m ? `<p>Hostname: <strong>${e(m.hostname)}</strong><br>Tunel: ${e(m.tunnelId ?? 'in pregatire')}<br>Etapa: ${e(m.phase)}</p>${m.error ? `<p class="bad" role="alert">${e(m.error)}</p>` : ''}` : ''}${form('provision', `<p>2. Alege domeniul si subdomeniul. Aplicatia instaleaza runtime-ul, creeaza tunelul, configureaza ruta HTTP locala si CNAME-ul proxied, activeaza URL-ul OAuth si porneste conexiunea.</p><label>Domeniu Cloudflare<select required name="zoneId"><option value="">Alege domeniul</option>${s.zones.map(z => `<option value="${e(z.id)}" ${(s.draft?.zoneId ?? m?.zoneId) === z.id || (!s.draft && !m && s.zones.length === 1) ? 'selected' : ''}>${e(z.name)} — ${e(z.account.name ?? z.account.id)}</option>`).join('')}</select></label><label>Subdomeniu<input required name="subdomain" maxlength="63" pattern="[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?" value="${e(subdomain)}" placeholder="mcp"></label><label><input type="checkbox" name="autoStart" value="yes" ${(s.draft?.autoStart ?? autoStart) ? 'checked' : ''}> Conecteaza automat la pornirea instantei</label><p class="form-note">Butonul publica MCP si paginile OAuth la https://subdomeniu.domeniu/mcp. Inregistrarile DNS incompatibile nu sunt suprascrise. Conectorii existenti trebuie reautorizati daca se schimba URL-ul OAuth.</p>`, m ? 'Reia configurarea si conecteaza — 1 click' : 'Creeaza si conecteaza — 1 click', !s.hasCredential || !s.zones.length)}<p class="form-note">Nu este necesar restart. Variabilele AUTH_URL si MCP_PUBLIC_URL, daca exista, trebuie sa corespunda domeniului ales. DNS-ul si certificatul Cloudflare pot necesita propagare dupa configurare.</p></div>`;
+export function cloudflarePanel(s: ReturnType<CloudflareSetup['status']>, csrf: string, busy: boolean, autoStart: boolean, jobs: string) {
+  const managed = s.managed;
+  const subdomain = s.draft?.subdomain ?? managed?.hostname.split('.')[0] ?? 'mcp';
+  const form = (action: string, fields: string, label: string, disabled = false) =>
+    `<form class="instance-form" method="post" action="/identity/admin/cloudflare/${action}">
+      <input type="hidden" name="csrf" value="${e(csrf)}">${fields}
+      <button class="p" type="submit"${disabled || busy ? ' disabled' : ''}>${label}</button></form>`;
+  const connect = form('connect', `
+    <div class="instance-fields">
+      <label>Tip de credențială<select name="mode" data-instance-credential>
+        <option value="token"${s.mode === 'token' ? ' selected' : ''}>API Token</option>
+        <option value="global"${s.mode === 'global' ? ' selected' : ''}>Global API Key</option>
+      </select></label>
+      <label>API token / API key Cloudflare<input type="password" name="secret" autocomplete="new-password"${s.hasCredential ? ' placeholder="Credențială salvată"' : ' required'}></label>
+      <label data-instance-credential-email>Email Cloudflare pentru Global API Key<input type="email" name="email" value="${e(s.email)}" autocomplete="off"></label>
+    </div>
+    <p class="form-note">${s.hasCredential ? 'Un câmp gol păstrează credențiala salvată pentru tipul și contul configurate.' : 'Tokenul are nevoie de Zone Read, DNS Edit și Cloudflare Tunnel Edit.'}</p>
+    `, s.hasCredential ? 'Verifică și reîncarcă domeniile' : 'Conectează contul');
+  const publish = form('provision', `
+    <div class="instance-fields">
+      <label>Domeniu Cloudflare<select required name="zoneId"><option value="">Alege domeniul</option>
+        ${s.zones.map(zone => {
+          const selected = (s.draft?.zoneId ?? managed?.zoneId) === zone.id || (!s.draft && !managed && s.zones.length === 1);
+          return `<option value="${e(zone.id)}"${selected ? ' selected' : ''}>${e(zone.name)} — ${e(zone.account.name ?? zone.account.id)}</option>`;
+        }).join('')}
+      </select></label>
+      <label>Subdomeniu<input required name="subdomain" maxlength="63" pattern="[a-z0-9](?:(?:[a-z0-9]|-){0,61}[a-z0-9])?" value="${e(subdomain)}" placeholder="mcp"></label>
+    </div>
+    <label class="instance-check"><input type="checkbox" name="autoStart" value="yes"${(s.draft?.autoStart ?? autoStart) ? ' checked' : ''}><span>Conectează automat la pornirea instanței</span></label>
+    <p class="form-note">${s.zones.length ? 'Publică MCP și paginile OAuth pe hostname-ul ales. Schimbarea URL-ului OAuth cere reautorizarea conectorilor.' : 'Conectează un cont Cloudflare pentru a încărca domeniile.'}</p>
+    `, managed ? 'Reia publicarea și conectează' : 'Publică și conectează', !s.hasCredential || !s.zones.length);
+  return panel('Configurare automată Cloudflare', `
+    ${jobs || (s.busy ? notice('Configurare Cloudflare în curs.', 'warn', true) : '')}
+    ${managed ? `<dl class="instance-facts"><div><dt>Hostname</dt><dd>${e(managed.hostname)}</dd></div><div><dt>Etapă</dt><dd>${e(managed.phase)}</dd></div></dl>` : ''}
+    ${managed?.error ? notice(managed.error, 'bad') : ''}
+    <div class="instance-panels">
+      <section class="instance-subpanel"><div class="instance-panel-title"><h3>Cont Cloudflare</h3></div>${connect}
+        <p><a href="${e(CLOUDFLARE_TOKEN_URL)}" target="_blank" rel="noreferrer">Creează API token Cloudflare <span aria-hidden="true">↗</span></a></p></section>
+      <section class="instance-subpanel"><div class="instance-panel-title"><h3>Publicare endpoint</h3></div>${publish}</section>
+    </div>`, s.hasCredential ? statusPill(`${s.zones.length} domenii încărcate`, 'ok') : statusPill('Cont neconectat'));
 }

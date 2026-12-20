@@ -60,6 +60,177 @@
 
 .operation-progress{display:grid;gap:8px;margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px;color:var(--acc);font-size:13px}.operation-progress progress{width:100%;height:7px;accent-color:var(--acc)}[aria-disabled=true]{cursor:wait;opacity:.65}
 
+@layer components {
+  .instance-admin {
+    --instance-width: 1440px;
+    --instance-hero: color-mix(in srgb, var(--surface) 85%, var(--acc));
+    --instance-grid: color-mix(in srgb, var(--acc) 10%, transparent);
+  }
+  .instance-admin [hidden] { display: none !important; }
+  .instance-top {
+    width: min(100% - 64px, var(--instance-width));
+    min-height: 78px;
+    margin-inline: auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .instance-top .brand { white-space: nowrap; gap: 9px; }
+  .instance-top .brand-mark { width: 35px; height: 35px; font-size: 19px; }
+  .instance-top-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+  .instance-top-actions .button, .instance-top-actions button { min-height: 38px; }
+  .instance-user { color: var(--mut); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 8px; }
+  .instance-layout {
+    width: min(100% - 64px, var(--instance-width));
+    margin: 30px auto 60px;
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .instance-sidebar {
+    position: sticky;
+    top: 24px;
+    padding: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .instance-sidebar nav { display: grid; gap: 3px; }
+  .instance-sidebar a {
+    display: block;
+    padding: 10px 12px;
+    border-radius: 7px;
+    color: var(--mut);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .instance-sidebar a:hover { background: var(--hover); color: var(--fg); }
+  .instance-sidebar a[aria-current="page"] {
+    background: color-mix(in srgb, var(--acc) 10%, var(--surface));
+    color: var(--acc);
+    box-shadow: inset 3px 0 var(--acc);
+  }
+  .instance-sidebar .instance-accounts { margin-top: 8px; border-top: 1px solid var(--line); border-radius: 0 0 7px 7px; }
+  .instance-accounts span { float: right; }
+  .instance-main { min-width: 0; }
+  .instance-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+  .instance-title h1 { font-size: clamp(26px, 3.4vw, 40px); font-weight: 650; }
+  .instance-hero {
+    padding: clamp(20px, 4vw, 38px);
+    margin-bottom: 18px;
+    border: 1px solid color-mix(in srgb, var(--acc) 25%, var(--line));
+    border-radius: 17px;
+    background-color: var(--surface);
+    background-image:
+      linear-gradient(90deg, var(--instance-grid) 1px, transparent 1px),
+      linear-gradient(var(--instance-grid) 1px, transparent 1px),
+      linear-gradient(118deg, var(--surface) 20%, var(--instance-hero));
+    background-size: 27px 27px, 27px 27px, 100% 100%;
+  }
+  .instance-hero-heading, .instance-panel-title { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  .instance-hero-heading h2 { font-size: clamp(23px, 3vw, 34px); margin: 0; font-weight: 600; }
+  .instance-hero-heading p { color: var(--mut); margin: 4px 0 12px; }
+  .instance-hero-links, .instance-action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+  .instance-copy { display: flex; align-items: flex-end; gap: 8px; margin: 8px 0 0; }
+  .instance-copy label { flex: 1; min-width: 0; margin: 0; }
+  .instance-copy input { display: block; margin-top: 6px; font-family: "Cascadia Code", Consolas, monospace; }
+  .instance-copy button { min-height: 44px; }
+  .instance-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-bottom: 18px; }
+  .instance-metric {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    gap: 12px;
+    padding: 17px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: var(--fg);
+    background: var(--surface);
+    text-decoration: none;
+  }
+  .instance-metric:hover { background: var(--hover); border-color: var(--mut); }
+  .instance-metric-label { width: 100%; font-size: 14px; font-weight: 650; }
+  .instance-metric-label span { float: right; color: var(--mut); }
+  .instance-metric-detail { margin-top: auto; font-size: 12px; color: var(--mut); overflow-wrap: anywhere; }
+  .instance-status {
+    --instance-tone: var(--mut);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 9px;
+    border: 1px solid color-mix(in srgb, var(--instance-tone) 32%, var(--line));
+    border-radius: 18px;
+    line-height: 1.4;
+    color: var(--instance-tone);
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .instance-status::before { content: ''; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+  .instance-admin [data-tone="ok"] { --instance-tone: var(--ok); }
+  .instance-admin [data-tone="warn"] { --instance-tone: var(--warn); }
+  .instance-admin [data-tone="bad"] { --instance-tone: var(--bad); }
+  .instance-panel, .instance-subpanel { min-width: 0; padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .instance-panel { margin-bottom: 16px; }
+  .instance-subpanel { padding: 17px; background: var(--bg); }
+  .instance-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .instance-tls { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
+  .instance-panel-title { margin-bottom: 12px; }
+  .instance-panel-title :is(h2,h3) { margin: 0; }
+  .instance-panel-title h2 { font-size: 21px; }
+  .instance-panel p { color: var(--mut); }
+  .instance-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .instance-fields label { min-width: 0; margin: 0; }
+  .instance-form { margin-top: 16px; }
+  .instance-form :is(input:not([type="checkbox"]),select) { display: block; margin-top: 5px; background: var(--bg); }
+  .instance-form button { margin-top: 14px; }
+  .instance-action-row .instance-form, .instance-action-row .instance-form button { margin: 0; }
+  .instance-check { display: flex; align-items: flex-start; gap: 9px; }
+  .instance-check input { flex: none; margin: 3px 0 0; }
+  .instance-panel .form-note { margin: 9px 0 0; }
+  .instance-facts { display: grid; gap: 8px; margin: 16px 0 0; }
+  .instance-facts div { min-width: 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; border-top: 1px solid var(--line); padding-top: 7px; }
+  .instance-facts dt { color: var(--mut); }
+  .instance-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .instance-disclosure { border-top: 1px solid var(--line); margin-top: 12px; }
+  .instance-disclosure summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
+  .instance-disclosure > div { padding: 0 8px 10px; }
+  .instance-notice {
+    --instance-tone: var(--acc);
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--instance-tone);
+    border-radius: 8px;
+    padding: 12px;
+    margin: 10px 0;
+    background: color-mix(in srgb, var(--instance-tone) 6%, var(--bg));
+    overflow-wrap: anywhere;
+  }
+  .instance-notice progress { display: block; width: 100%; height: 7px; margin-top: 8px; accent-color: var(--instance-tone); }
+  @media (max-width: 1020px) {
+    .instance-layout { grid-template-columns: 190px minmax(0, 1fr); gap: 16px; }
+    .instance-panels { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .instance-top, .instance-layout { width: calc(100% - 32px); }
+    .instance-top { min-height: 68px; }
+    .instance-top-actions .instance-user { display: none; }
+    .instance-layout { display: block; margin-top: 14px; }
+    .instance-sidebar { position: static; margin-bottom: 20px; }
+    .instance-sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .instance-sidebar a { padding: 8px 10px; }
+    .instance-sidebar .instance-accounts { margin-top: 5px; }
+    .instance-panel, .instance-subpanel { padding: 16px; }
+    .instance-title { margin-bottom: 16px; }
+  }
+  @media (max-width: 420px) {
+    .instance-top-actions .button, .instance-top-actions button { font-size: 12px; padding-inline: 8px; }
+    .instance-fields { grid-template-columns: 1fr; }
+  }
+}
+
 /* Personal vault management and command history. */
 .vault-manager { max-width: 1100px; width: 100%; box-sizing: border-box; }
 .vault-manager details { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--border, #334155); }
